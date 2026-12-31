@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { sanitizarErroUsuario } from '../utils/errorMessages';
 import {
   View,
@@ -52,6 +52,15 @@ export default function LoginScreen({
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState({ error: '', tipo: '' });
 
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const handleRecuperarSenha = () => {
     if (typeof onIrParaRecuperarSenha === 'function') {
       onIrParaRecuperarSenha();
@@ -90,6 +99,7 @@ export default function LoginScreen({
           login: loginLimpo,
           senha: formData.senha,
         });
+        if (!mountedRef.current) return;
 
         const conta =
           dados?.usuario || dados?.user || dados?.profissional || dados || {};
@@ -145,6 +155,7 @@ export default function LoginScreen({
         return;
       }
 
+      if (!mountedRef.current) return;
       const nomeDerivado = loginLimpo.includes('@')
         ? loginLimpo.split('@')[0]
         : loginLimpo;
@@ -163,6 +174,7 @@ export default function LoginScreen({
           lembrar
         );
     } catch (err) {
+      if (!mountedRef.current) return;
       if (__DEV__) {
         console.warn('[LOGIN ERR]', err);
       }
@@ -174,7 +186,9 @@ export default function LoginScreen({
         tipo: err?.tipo || '0',
       });
     } finally {
-      setCarregando(false);
+      if (mountedRef.current) {
+        setCarregando(false);
+      }
     }
   };
 
@@ -262,7 +276,12 @@ export default function LoginScreen({
                     placeholderTextColor={colors.textMuted}
                     autoCapitalize="none"
                     value={formData.login}
-                    onChangeText={(v) => setFormData((p) => ({ ...p, login: v }))}
+                    onChangeText={(v) => {
+                      setFormData((p) => ({ ...p, login: v }));
+                      if (erro.tipo === '1' || erro.tipo === '0') {
+                        setErro({ error: '', tipo: '' });
+                      }
+                    }}
                   />
                 </View>
                 {erro?.tipo === '1' ? (
@@ -288,7 +307,12 @@ export default function LoginScreen({
                     placeholderTextColor={colors.textMuted}
                     secureTextEntry={!mostrarSenha}
                     value={formData.senha}
-                    onChangeText={(v) => setFormData((p) => ({ ...p, senha: v }))}
+                    onChangeText={(v) => {
+                      setFormData((p) => ({ ...p, senha: v }));
+                      if (erro.tipo === '2' || erro.tipo === '0') {
+                        setErro({ error: '', tipo: '' });
+                      }
+                    }}
                   />
                   <TouchableOpacity
                     onPress={() => setMostrarSenha((prev) => !prev)}

@@ -28,6 +28,11 @@ import {
 import { colors } from '../theme/colors';
 import AppHeader from '../components/AppHeader';
 import * as apiModule from '../services/api';
+import {
+  guardarDetalheTrabalhadorOffline,
+  guardarAvaliacoesOffline,
+  lerAvaliacoesOffline,
+} from '../services/offlineCache';
 
 const MENSAGEM_LOGIN_AVALIACAO =
   'deve iniciar sessão para submeter avaliação do trabalhador';
@@ -77,16 +82,45 @@ export default function DetalheTrabalhadorScreen({
 }) {
   const [avaliacoes, setAvaliacoes] = useState([]);
   const [carregandoAvaliacoes, setCarregandoAvaliacoes] = useState(false);
+  const [avisoCache, setAvisoCache] = useState('');
 
   const trabalhadorId = trabalhador?.id ?? trabalhador?._id ?? null;
+
+  useEffect(() => {
+    if (!trabalhadorId || !trabalhador) return;
+    guardarDetalheTrabalhadorOffline(trabalhadorId, trabalhador);
+  }, [trabalhadorId, trabalhador]);
 
   const carregarAvaliacoes = useCallback(async () => {
     if (!trabalhadorId) {
       setAvaliacoes([]);
+      setAvisoCache('');
       return;
     }
 
     setCarregandoAvaliacoes(true);
+    setAvisoCache('');
+
+    const aplicarCache = async (motivo) => {
+      const cached = await lerAvaliacoesOffline(trabalhadorId);
+      if (cached?.items?.length) {
+        setAvaliacoes(cached.items);
+        const hora = cached.updatedAt
+          ? new Date(cached.updatedAt).toLocaleTimeString('pt-PT', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '';
+        setAvisoCache(
+          hora
+            ? `${motivo} — avaliações guardadas às ${hora}.`
+            : `${motivo} — avaliações guardadas.`
+        );
+      } else {
+        setAvaliacoes([]);
+      }
+    };
+
     try {
       if (typeof apiModule.buscarAvaliacoes === 'function') {
         const dados = await apiModule.buscarAvaliacoes(trabalhadorId, token);
@@ -96,6 +130,7 @@ export default function DetalheTrabalhadorScreen({
             ? dados.data
             : [];
         setAvaliacoes(lista);
+        await guardarAvaliacoesOffline(trabalhadorId, lista);
         return;
       }
 
@@ -105,13 +140,15 @@ export default function DetalheTrabalhadorScreen({
         token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
       );
       if (!res.ok) {
-        setAvaliacoes([]);
+        await aplicarCache('Sem resposta do servidor');
         return;
       }
       const dados = await res.json();
-      setAvaliacoes(Array.isArray(dados) ? dados : dados?.data || []);
+      const lista = Array.isArray(dados) ? dados : dados?.data || [];
+      setAvaliacoes(lista);
+      await guardarAvaliacoesOffline(trabalhadorId, lista);
     } catch {
-      setAvaliacoes([]);
+      await aplicarCache('Sem ligação');
     } finally {
       setCarregandoAvaliacoes(false);
     }
@@ -121,51 +158,60 @@ export default function DetalheTrabalhadorScreen({
     carregarAvaliacoes();
   }, [carregarAvaliacoes, refreshKey]);
 
-  const renderHeader = () => (
-    <>
-      <AppHeader
-        activeRoute="trabalhadores"
-        isAuthenticated={isAuthenticated}
-        isTrabalhador={isTrabalhador}
-        userName={userName}
-        user={user}
-        onNavigateHome={onNavigateHome}
-        onNavigateTrabalhadores={onNavigateTrabalhadores || onVoltar}
-        onNavigateMeuPerfil={onNavigateMeuPerfil}
-        onNavigateEntrar={onNavigateEntrar}
-        onNavigateCadastro={onNavigateCadastro}
-        onNavigateSobre={onNavigateSobre}
-        onNavigateAjuda={onNavigateAjuda}
-        onNavigateTermos={onNavigateTermos}
-      />
+  const renderAppHeader = () => (
+    <AppHeader
+      activeRoute="trabalhadores"
+      isAuthenticated={isAuthenticated}
+      isTrabalhador={isTrabalhador}
+      userName={userName}
+      user={user}
+      onNavigateHome={onNavigateHome}
+      onNavigateTrabalhadores={onNavigateTrabalhadores || onVoltar}
+      onNavigateMeuPerfil={onNavigateMeuPerfil}
+      onNavigateEntrar={onNavigateEntrar}
+      onNavigateCadastro={onNavigateCadastro}
+      onNavigateSobre={onNavigateSobre}
+      onNavigateAjuda={onNavigateAjuda}
+      onNavigateTermos={onNavigateTermos}
+    />
+  );
 
-      <View style={styles.topbar}>
+  const renderContextBar = () => (
+    <View style={styles.contextRow}>
+      {onVoltar ? (
         <TouchableOpacity
-          style={styles.backBtn}
+          style={styles.backRow}
           onPress={onVoltar}
-          activeOpacity={0.85}
+          activeOpacity={0.8}
         >
-          <ArrowLeft size={20} color="#FFFFFF" />
+          <ArrowLeft size={16} color={colors.primary} />
           <Text style={styles.backText}>Voltar</Text>
         </TouchableOpacity>
-        <Text style={styles.topTitle} numberOfLines={1}>
-          Perfil do trabalhador
-        </Text>
-        <View style={{ width: 64 }} />
-      </View>
-    </>
+      ) : null}
+
+      <Text style={styles.contextTitle} numberOfLines={1}>
+        Perfil do trabalhador
+      </Text>
+    </View>
   );
+
 
   if (!trabalhador) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        {renderHeader()}
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyTitle}>Trabalhador não encontrado</Text>
-          <TouchableOpacity style={styles.primaryBtn} onPress={onVoltar}>
-            <Text style={styles.primaryBtnText}>Voltar ao catálogo</Text>
-          </TouchableOpacity>
-        </View>
+        {renderAppHeader()}
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.emptyScrollContent}
+        >
+          {renderContextBar()}
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>Trabalhador não encontrado</Text>
+            <TouchableOpacity style={styles.primaryBtn} onPress={onVoltar}>
+              <Text style={styles.primaryBtnText}>Voltar ao catálogo</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -244,13 +290,15 @@ export default function DetalheTrabalhadorScreen({
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      {renderHeader()}
+      {renderAppHeader()}
 
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+        {renderContextBar()}
+
         {/* Cabeçalho do perfil */}
         <View style={styles.heroCard}>
           <View style={styles.heroTop}>
@@ -390,6 +438,12 @@ export default function DetalheTrabalhadorScreen({
             </Text>
           </View>
 
+          {avisoCache ? (
+            <View style={styles.cacheBanner}>
+              <Text style={styles.cacheBannerText}>{avisoCache}</Text>
+            </View>
+          ) : null}
+
           {carregandoAvaliacoes ? (
             <View style={styles.reviewsEmpty}>
               <ActivityIndicator size="small" color={colors.primary} />
@@ -503,21 +557,35 @@ export default function DetalheTrabalhadorScreen({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#0B172A' },
-  topbar: {
-    backgroundColor: '#0B172A',
+  contextBar: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: colors.border,
   },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, width: 64 },
-  backText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-  topTitle: { color: '#F8FAFC', fontWeight: '800', fontSize: 15 },
+  backRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minWidth: 68,
+  },
+  backText: { color: colors.primary, fontWeight: '700', fontSize: 13.5 },
+  contextTitle: {
+    flex: 1,
+    textAlign: 'center',
+    color: colors.text,
+    fontWeight: '800',
+    fontSize: 14.5,
+  },
+  sideSlot: { minWidth: 68 },
   scroll: { flex: 1, backgroundColor: colors.background },
   content: { padding: 16, paddingBottom: 28, gap: 14 },
+  emptyScrollContent: { flexGrow: 1, padding: 16, gap: 14 },
   heroCard: {
     backgroundColor: colors.surface,
     borderRadius: 20,
@@ -602,6 +670,19 @@ const styles = StyleSheet.create({
   },
   reviewBtnText: { color: colors.primary, fontWeight: '800', fontSize: 14 },
   reviewsHeader: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  cacheBanner: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  cacheBannerText: {
+    color: '#92400E',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
   reviewsEmpty: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,

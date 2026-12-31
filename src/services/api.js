@@ -7,6 +7,8 @@ export const API_URL = RAW_API_URL.replace(/\/+$/, '');
 const MENSAGEM_SEM_INTERNET =
   'Sem ligação à internet. Verifique a sua rede e tente novamente.';
 
+const DEFAULT_TIMEOUT_MS = 12000;
+
 function authHeaders(token, extra = {}) {
   return {
     ...extra,
@@ -27,6 +29,7 @@ function criarErroRede(endpoint, err, fallbackTipo = '0') {
   erro.status = 0;
   erro.tipo = fallbackTipo;
   erro.isOffline = true;
+  erro.isAuthError = false;
   erro.error = MENSAGEM_SEM_INTERNET;
   return erro;
 }
@@ -46,6 +49,7 @@ function criarErroHttp(endpoint, status, dados, fallbackMsg, extra = {}) {
   erro.status = status;
   erro.tipo = String(dados?.tipo ?? extra.tipo ?? '0');
   erro.isOffline = false;
+  erro.isAuthError = status === 401 || status === 403;
   erro.error = mensagemLimpa;
 
   if (extra.role !== undefined) erro.role = extra.role;
@@ -74,9 +78,16 @@ async function requestJson(
     extraHeaders = {},
     fallbackMsg = 'Erro ao comunicar com o servidor.',
     erroExtra = {},
+    timeoutMs = DEFAULT_TIMEOUT_MS,
   } = {}
 ) {
   let resposta;
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
   try {
     resposta = await fetch(`${API_URL}${endpoint}`, {
@@ -86,9 +97,12 @@ async function requestJson(
         ...extraHeaders,
       }),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(controller ? { signal: controller.signal } : {}),
     });
   } catch (err) {
     throw criarErroRede(endpoint, err, erroExtra.tipo || '0');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   const dados = await parseJsonSafe(resposta);
@@ -109,10 +123,35 @@ export async function buscarProfissionais(token = null) {
 
 export const buscarTrabalhadores = buscarProfissionais;
 
+export async function buscarProfissionalPorId(id, token = null) {
+  return requestJson(`/api/profissionais/${id}`, {
+    token,
+    fallbackMsg: 'Erro ao carregar trabalhador.',
+  });
+}
+
 export async function buscarPerfilAtual(id, token) {
   return requestJson(`/api/profissionais/${id}`, {
     token,
     fallbackMsg: 'Erro ao carregar perfil.',
+  });
+}
+
+export async function validarSessao(id, token) {
+  if (!token) {
+    const erro = new Error('Sessão não autenticada.');
+    erro.status = 401;
+    erro.isAuthError = true;
+    throw erro;
+  }
+
+  if (id) {
+    return buscarPerfilAtual(id, token);
+  }
+
+  return requestJson('/api/me', {
+    token,
+    fallbackMsg: 'Sessão inválida ou expirada.',
   });
 }
 
@@ -137,7 +176,7 @@ export async function loginUsuario({ login, senha }) {
 
   return {
     ...dados,
-    usuario: dados.profissional,
+    usuario: dados.profissional ?? dados.usuario ?? dados.user ?? null,
   };
 }
 
@@ -381,6 +420,8 @@ export async function buscarAvaliacoesProfissional(id, token = null) {
   });
 }
 
+export const buscarAvaliacoes = buscarAvaliacoesProfissional;
+
 export async function enviarAvaliacao(payload) {
   return requestJson('/api/avaliacoes', {
     method: 'POST',
@@ -410,5 +451,21 @@ export async function redefinirSenha({ email, codigo, token, novaSenha }) {
     method: 'POST',
     body: { email, codigo, token, novaSenha },
     fallbackMsg: 'Erro ao redefinir palavra-passe.',
+  });
+}
+
+export async function buscarVersaoApp() {
+  return requestJson('/api/app/versao', {
+    fallbackMsg: 'Não foi possível verificar atualizações.',
+    timeoutMs: 8000,
+  });
+}
+
+export async function atualizarVersaoAppAdmin(payload, token) {
+  return requestJson('/api/admin/app/versao', {
+    method: 'PUT',
+    token,
+    body: payload,
+    fallbackMsg: 'Erro ao atualizar configuração de versão.',
   });
 }

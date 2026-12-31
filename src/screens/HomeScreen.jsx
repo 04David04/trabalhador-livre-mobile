@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,9 +10,11 @@ import {
   Linking,
   Alert,
   PanResponder,
+  AppState,
   StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import NetInfo from '@react-native-community/netinfo';
 import {
   Search,
   Wrench,
@@ -28,6 +30,12 @@ import {
 import { colors } from '../theme/colors';
 import AppHeader from '../components/AppHeader';
 import * as apiModule from '../services/api';
+import {
+  lerAnunciosOffline,
+  guardarAnunciosOffline,
+  lerAreasOffline,
+  guardarAreasOffline,
+} from '../services/offlineCache';
 
 const HERO_BANNER_URL =
   'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1000&q=70';
@@ -37,45 +45,55 @@ const AREAS_PADRAO = [
     id: 'eletricista',
     nome: 'Eletricista',
     tag: 'Emergência & Instalação',
-    oque_faz: 'Instalações elétricas residenciais e comerciais, quadros, iluminação e manutenção preventiva.',
-    quando_chamar: 'Quedas constantes de disjuntor, tomadas a aquecer, curtos-circuitos ou novas ligações.',
+    oque_faz:
+      'Instalações elétricas residenciais e comerciais, quadros, iluminação e manutenção preventiva.',
+    quando_chamar:
+      'Quedas constantes de disjuntor, tomadas a aquecer, curtos-circuitos ou novas ligações.',
     foto: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=900&q=70',
   },
   {
     id: 'pedreiro',
     nome: 'Pedreiro',
     tag: 'Obras & Acabamentos',
-    oque_faz: 'Alvenaria, reboco, assentamento de blocos, pisos, muros e pequenas reformas estruturais.',
-    quando_chamar: 'Fissuras em paredes, ampliação de divisões, recuperação de calçadas ou acabamentos.',
+    oque_faz:
+      'Alvenaria, reboco, assentamento de blocos, pisos, muros e pequenas reformas estruturais.',
+    quando_chamar:
+      'Fissuras em paredes, ampliação de divisões, recuperação de calçadas ou acabamentos.',
     foto: 'https://images.unsplash.com/photo-1504307651254-35680f356dfd?auto=format&fit=crop&w=900&q=70',
   },
   {
     id: 'encanador',
     nome: 'Encanador',
     tag: 'Água & Esgotos',
-    oque_faz: 'Canalização de água fria e quente, esgotos, torneiras, autoclismos e bombas.',
-    quando_chamar: 'Infiltrações, pressão fraca, entupimentos ou substituição de tubagens.',
+    oque_faz:
+      'Canalização de água fria e quente, esgotos, torneiras, autoclismos e bombas.',
+    quando_chamar:
+      'Infiltrações, pressão fraca, entupimentos ou substituição de tubagens.',
     foto: 'https://images.unsplash.com/photo-1585704032915-c3400ca199e7?auto=format&fit=crop&w=900&q=70',
   },
   {
     id: 'frio',
     nome: 'Técnico de Frio',
     tag: 'AVAC & Refrigeração',
-    oque_faz: 'Montagem, limpeza, recarga de gás e reparação de ar condicionado e geleiras.',
-    quando_chamar: 'Aparelho sem arrefecer, pinga água no interior, ruídos anormais ou manutenção anual.',
+    oque_faz:
+      'Montagem, limpeza, recarga de gás e reparação de ar condicionado e geleiras.',
+    quando_chamar:
+      'Aparelho sem arrefecer, pinga água no interior, ruídos anormais ou manutenção anual.',
     foto: 'https://images.unsplash.com/photo-1631545806609-410e4427de0a?auto=format&fit=crop&w=900&q=70',
   },
   {
     id: 'ti',
     nome: 'Informático (TI)',
     tag: 'Suporte & Redes',
-    oque_faz: 'Formatação, remoção de vírus, montagem de PCs, redes Wi-Fi e suporte técnico.',
-    quando_chamar: 'Computador lento, falha no sistema, internet instável ou configuração de escritórios.',
+    oque_faz:
+      'Formatação, remoção de vírus, montagem de PCs, redes Wi-Fi e suporte técnico.',
+    quando_chamar:
+      'Computador lento, falha no sistema, internet instável ou configuração de escritórios.',
     foto: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=900&q=70',
   },
 ];
 
-// Fallback apenas caso a API não devolva anúncios ou não esteja disponível
+// Fallback apenas caso não exista cache nem resposta da API
 const ANUNCIOS_PADRAO = [
   {
     id: 'anuncio-1',
@@ -127,6 +145,13 @@ function normalizarAnuncioBD(item, idx) {
   };
 }
 
+function extrairLista(dados) {
+  if (Array.isArray(dados)) return dados;
+  if (Array.isArray(dados?.data)) return dados.data;
+  if (Array.isArray(dados?.items)) return dados.items;
+  return [];
+}
+
 export default function HomeScreen({
   areas: areasProp,
   anuncios: anunciosProp,
@@ -141,47 +166,178 @@ export default function HomeScreen({
   onAbrirCadastro,
   onAbrirLogin,
   onAbrirMeuPerfil,
-  onAbrirSobre,   
-  onAbrirAjuda,   
-  onAbrirTermos,  
+  onAbrirSobre,
+  onAbrirAjuda,
+  onAbrirTermos,
 }) {
   const [texto, setTexto] = useState('');
   const [slideIdx, setSlideIdx] = useState(0);
   const [pausarAutoplay, setPausarAutoplay] = useState(false);
-  const [anunciosBD, setAnunciosBD] = useState(null);
+  const [anunciosCache, setAnunciosCache] = useState(null);
+  const [areasCache, setAreasCache] = useState(null);
 
   const scrollRef = useRef(null);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const syncInFlightRef = useRef(false);
+  const wasOfflineRef = useRef(false);
+  const appStateRef = useRef(AppState.currentState);
 
   useEffect(() => {
-    let ativo = true;
-
-    async function carregarAnuncios() {
-      if (typeof apiModule.buscarAnuncios !== 'function') return;
-      try {
-        const dados = await apiModule.buscarAnuncios();
-        if (!ativo) return;
-        const lista = Array.isArray(dados)
-          ? dados
-          : Array.isArray(dados?.data)
-            ? dados.data
-            : [];
-        const ordenados = [...lista]
-          .sort((a, b) => (Number(a?.ordem) || 0) - (Number(b?.ordem) || 0))
-          .map(normalizarAnuncioBD);
-        setAnunciosBD(ordenados);
-      } catch {
-        if (ativo) setAnunciosBD(null);
-      }
-    }
-
-    carregarAnuncios();
+    mountedRef.current = true;
     return () => {
-      ativo = false;
+      mountedRef.current = false;
     };
   }, []);
 
-  const bruto =
-    Array.isArray(areasProp) && areasProp.length > 0 ? areasProp : AREAS_PADRAO;
+  // Persiste áreas recebidas por prop quando válidas
+  useEffect(() => {
+    if (Array.isArray(areasProp) && areasProp.length > 0) {
+      setAreasCache(areasProp);
+      guardarAreasOffline(areasProp);
+    }
+  }, [areasProp]);
+
+  // Persiste anúncios recebidos por prop quando válidos
+  useEffect(() => {
+    if (Array.isArray(anunciosProp) && anunciosProp.length > 0) {
+      const ordenados = [...anunciosProp]
+        .sort((a, b) => (Number(a?.ordem) || 0) - (Number(b?.ordem) || 0))
+        .map(normalizarAnuncioBD);
+      setAnunciosCache(ordenados);
+      guardarAnunciosOffline(ordenados);
+    }
+  }, [anunciosProp]);
+
+  const sincronizarCatalogo = useCallback(async () => {
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    const seq = ++requestSeqRef.current;
+
+    try {
+      const buscarAreasFn =
+        apiModule.buscarAreas ||
+        apiModule.listarAreas ||
+        apiModule.buscarCategorias;
+
+      const tarefas = [];
+
+      if (typeof apiModule.buscarAnuncios === 'function') {
+        tarefas.push(
+          apiModule
+            .buscarAnuncios()
+            .then((dados) => ({ tipo: 'anuncios', dados }))
+            .catch(() => null)
+        );
+      }
+
+      if (typeof buscarAreasFn === 'function') {
+        tarefas.push(
+          buscarAreasFn()
+            .then((dados) => ({ tipo: 'areas', dados }))
+            .catch(() => null)
+        );
+      }
+
+      if (tarefas.length === 0) return;
+
+      const resultados = await Promise.all(tarefas);
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+
+      for (const res of resultados) {
+        if (!res) continue;
+
+        if (res.tipo === 'anuncios') {
+          const lista = extrairLista(res.dados);
+          if (lista.length > 0) {
+            const ordenados = [...lista]
+              .sort((a, b) => (Number(a?.ordem) || 0) - (Number(b?.ordem) || 0))
+              .map(normalizarAnuncioBD);
+            setAnunciosCache(ordenados);
+            await guardarAnunciosOffline(ordenados);
+          }
+        }
+
+        if (res.tipo === 'areas') {
+          const lista = extrairLista(res.dados);
+          if (lista.length > 0) {
+            setAreasCache(lista);
+            await guardarAreasOffline(lista);
+          }
+        }
+      }
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, []);
+
+  // 1. Hidrata cache local no arranque e 2. Dispara revalidação autónoma
+  useEffect(() => {
+    let cancelado = false;
+
+    (async () => {
+      const [cachedAnuncios, cachedAreas] = await Promise.all([
+        lerAnunciosOffline(),
+        lerAreasOffline(),
+      ]);
+
+      if (cancelado || !mountedRef.current) return;
+
+      if (cachedAnuncios?.items?.length > 0) {
+        const ordenados = [...cachedAnuncios.items]
+          .sort((a, b) => (Number(a?.ordem) || 0) - (Number(b?.ordem) || 0))
+          .map(normalizarAnuncioBD);
+        setAnunciosCache((atual) => atual ?? ordenados);
+      }
+
+      if (Array.isArray(cachedAreas) && cachedAreas.length > 0) {
+        setAreasCache((atual) => atual ?? cachedAreas);
+      }
+
+      sincronizarCatalogo();
+    })();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [sincronizarCatalogo]);
+
+  // Revalidação autónoma quando a ligação volta (NetInfo) ou a app volta ao foreground (AppState)
+  useEffect(() => {
+    const unsubNet = NetInfo.addEventListener((state) => {
+      const online = Boolean(state.isConnected && state.isInternetReachable !== false);
+      if (!online) {
+        wasOfflineRef.current = true;
+        return;
+      }
+      if (wasOfflineRef.current) {
+        wasOfflineRef.current = false;
+        sincronizarCatalogo();
+      }
+    });
+
+    const subAppState = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (
+        (prevState === 'background' || prevState === 'inactive') &&
+        nextState === 'active'
+      ) {
+        sincronizarCatalogo();
+      }
+    });
+
+    return () => {
+      unsubNet();
+      subAppState.remove();
+    };
+  }, [sincronizarCatalogo]);
+
+  const bruto = useMemo(() => {
+    if (Array.isArray(areasProp) && areasProp.length > 0) return areasProp;
+    if (Array.isArray(areasCache) && areasCache.length > 0) return areasCache;
+    return AREAS_PADRAO;
+  }, [areasProp, areasCache]);
 
   const anuncios = useMemo(() => {
     if (Array.isArray(anunciosProp) && anunciosProp.length > 0) {
@@ -189,11 +345,11 @@ export default function HomeScreen({
         .sort((a, b) => (Number(a?.ordem) || 0) - (Number(b?.ordem) || 0))
         .map(normalizarAnuncioBD);
     }
-    if (Array.isArray(anunciosBD) && anunciosBD.length > 0) {
-      return anunciosBD;
+    if (Array.isArray(anunciosCache) && anunciosCache.length > 0) {
+      return anunciosCache;
     }
     return ANUNCIOS_PADRAO;
-  }, [anunciosProp, anunciosBD]);
+  }, [anunciosProp, anunciosCache]);
 
   const totalAnuncios = anuncios.length;
 
@@ -207,15 +363,15 @@ export default function HomeScreen({
   const urlExterna =
     typeof anuncioAtual?.url === 'string' ? anuncioAtual.url.trim() : '';
 
-  const avancarSlide = () => {
+  const avancarSlide = useCallback(() => {
     if (totalAnuncios <= 1) return;
     setSlideIdx((prev) => (prev + 1) % totalAnuncios);
-  };
+  }, [totalAnuncios]);
 
-  const voltarSlide = () => {
+  const voltarSlide = useCallback(() => {
     if (totalAnuncios <= 1) return;
     setSlideIdx((prev) => (prev - 1 + totalAnuncios) % totalAnuncios);
-  };
+  }, [totalAnuncios]);
 
   useEffect(() => {
     if (!autoplayAnuncios || totalAnuncios <= 1 || pausarAutoplay) return;
@@ -242,7 +398,7 @@ export default function HomeScreen({
         },
         onPanResponderTerminate: () => setPausarAutoplay(false),
       }),
-    [totalAnuncios]
+    [avancarSlide, voltarSlide]
   );
 
   const areasFiltradas = useMemo(() => {
@@ -294,7 +450,6 @@ export default function HomeScreen({
         onNavigateSobre={onAbrirSobre}
         onNavigateAjuda={onAbrirAjuda}
         onNavigateTermos={onAbrirTermos}
-
       />
 
       <ScrollView

@@ -1,297 +1,399 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
   Text,
-  TextInput,
   TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
+  Linking,
+  Alert,
   StyleSheet,
-  KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
+  AppState,
 } from 'react-native';
-import { X, Check, Send } from 'lucide-react-native';
+import * as FileSystem from 'expo-file-system';
+import {
+  Download,
+  AlertTriangle,
+  Sparkles,
+  CheckCircle2,
+  RefreshCw,
+} from 'lucide-react-native';
 import { colors } from '../theme/colors';
-import * as apiModule from '../services/api';
 
-const OPCOES_CLASSIFICACAO = [
-  { nome: 'Péssimo', pontos: -1 },
-  { nome: 'Normal', pontos: 2 },
-  { nome: 'Bom', pontos: 3 },
-  { nome: 'Excelente', pontos: 4 },
-];
-
-const AUTO_CLOSE_MS = 1600;
-
-function obterApiBase() {
-  const raw =
-    apiModule.API_URL ||
-    process.env.EXPO_PUBLIC_API_URL ||
-    'https://trabalhador-livre-api.onrender.com';
-  return String(raw).replace(/\/+$/, '');
-}
-
-export default function AvaliarTrabalhadorModal({
+export default function AtualizacaoAppModal({
   visible = false,
-  trabalhador = null,
-  usuario = null,
-  token = null,
-  isAuthenticated = false,
-  onClose,
-  onSolicitarLogin,
-  onAvaliacaoEnviada,
+  obrigatoria = false,
+  versaoNome = '',
+  titulo = '',
+  mensagem = '',
+  apkUrl = '',
+  onIgnorar,
+  onConcluido,
 }) {
-  const [opcaoSelecionada, setOpcaoSelecionada] = useState(null);
-  const [comentario, setComentario] = useState('');
-  const [enviando, setEnviando] = useState(false);
-  const [mensagemSucesso, setMensagemSucesso] = useState('');
-  const [mensagemErro, setMensagemErro] = useState('');
+  // 'idle' | 'baixando' | 'pronto' | 'instalando' | 'concluido' | 'erro'
+  const [estado, setEstado] = useState('idle');
+  const [progresso, setProgresso] = useState(0);
+  const [arquivoLocalUri, setArquivoLocalUri] = useState('');
+  const [erroMsg, setErroMsg] = useState('');
 
-  const fecharTimerRef = useRef(null);
-
-  const trabalhadorId = useMemo(
-    () => trabalhador?.id ?? trabalhador?._id ?? null,
-    [trabalhador]
-  );
+  const downloadResumableRef = useRef(null);
+  const timeoutFecharRef = useRef(null);
+  const aguardandoRetornoInstalacaoRef = useRef(false);
+  const appStateRef = useRef(AppState.currentState);
 
   const limparTimerFecho = () => {
-    if (fecharTimerRef.current) {
-      clearTimeout(fecharTimerRef.current);
-      fecharTimerRef.current = null;
+    if (timeoutFecharRef.current) {
+      clearTimeout(timeoutFecharRef.current);
+      timeoutFecharRef.current = null;
     }
   };
 
   useEffect(() => {
-    if (visible) {
+    if (!visible) {
       limparTimerFecho();
-      setMensagemSucesso('');
-      setMensagemErro('');
+      aguardandoRetornoInstalacaoRef.current = false;
+      setEstado('idle');
+      setProgresso(0);
+      setArquivoLocalUri('');
+      setErroMsg('');
+      downloadResumableRef.current = null;
     }
-    return () => {
-      limparTimerFecho();
-    };
   }, [visible]);
 
-  const handleFecharManual = () => {
-    limparTimerFecho();
-    onClose?.();
-  };
+  useEffect(() => {
+    return () => limparTimerFecho();
+  }, []);
 
-  const alternarOpcao = (opcao) => {
-    setMensagemErro('');
-    setOpcaoSelecionada((atual) =>
-      atual?.nome === opcao.nome ? null : opcao
-    );
-  };
+  // Quando o utilizador volta do instalador nativo do Android para o app
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const prev = appStateRef.current;
+      appStateRef.current = nextState;
 
-  const handleSubmeter = async () => {
-    limparTimerFecho();
-    setMensagemSucesso('');
-    setMensagemErro('');
+      if (
+        aguardandoRetornoInstalacaoRef.current &&
+        (prev === 'background' || prev === 'inactive') &&
+        nextState === 'active'
+      ) {
+        aguardandoRetornoInstalacaoRef.current = false;
+        setEstado('concluido');
+      }
+    });
 
-    if (!isAuthenticated) {
-      onClose?.();
-      onSolicitarLogin?.('avaliar este trabalhador');
-      return;
-    }
+    return () => sub.remove();
+  }, []);
 
-    if (!trabalhadorId) {
-      setMensagemErro('Trabalhador inválido para avaliação.');
-      return;
-    }
-
-    if (!opcaoSelecionada) {
-      setMensagemErro('Selecione uma classificação antes de submeter.');
-      return;
-    }
-
-    const comentarioLimpo = comentario.trim();
-    if (!comentarioLimpo) {
-      setMensagemErro('Escreva um breve comentário sobre o serviço.');
-      return;
-    }
-
-    const payload = {
-      classificacao: opcaoSelecionada.nome,
-      ponto: opcaoSelecionada.pontos,
-      comentario: comentarioLimpo,
-      profissional: trabalhadorId,
-      trabalhador_id: trabalhadorId,
-      nome: usuario?.nome || usuario?.name || '',
-      email: usuario?.email || '',
-      contacto: usuario?.telefone || usuario?.phone || '',
-    };
-
-    setEnviando(true);
+  const abrirLinkExterno = async (url) => {
     try {
-      let dados = null;
+      const suportado = await Linking.canOpenURL(url);
+      if (!suportado) {
+        Alert.alert(
+          'Link inválido',
+          'Não foi possível abrir o endereço de download.'
+        );
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Erro', 'Não foi possível iniciar o download da atualização.');
+    }
+  };
 
-      if (typeof apiModule.enviarAvaliacao === 'function') {
-        dados = await apiModule.enviarAvaliacao(payload, token);
-      } else {
-        const apiBase = obterApiBase();
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers.Authorization = `Bearer ${token}`;
+  const handleBaixar = async () => {
+    const url = String(apkUrl || '').trim();
+    if (!url) {
+      Alert.alert(
+        'Link indisponível',
+        'O endereço da atualização ainda não foi configurado.'
+      );
+      return;
+    }
 
-        const res = await fetch(`${apiBase}/api/avaliacoes`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(payload),
-        });
-        dados = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(
-            dados?.error ||
-              dados?.mensagem ||
-              'Não foi possível enviar a avaliação.'
-          );
-        }
+    if (Platform.OS !== 'android') {
+      await abrirLinkExterno(url);
+      return;
+    }
+
+    limparTimerFecho();
+    setErroMsg('');
+    setProgresso(0);
+    setEstado('baixando');
+
+    try {
+      const nomeLimpo = String(versaoNome || 'completa').replace(
+        /[^a-zA-Z0-9._-]/g,
+        '_'
+      );
+      const destino = `${FileSystem.cacheDirectory}trabalhador-livre-${nomeLimpo}.apk`;
+
+      const info = await FileSystem.getInfoAsync(destino);
+      if (info.exists) {
+        await FileSystem.deleteAsync(destino, { idempotent: true });
       }
 
-      setMensagemSucesso(
-        'Obrigado pelo seu feedback. A sua avaliação ajuda outros clientes.'
+      const downloadResumable = FileSystem.createDownloadResumable(
+        url,
+        destino,
+        {},
+        (downloadProgress) => {
+          const total = downloadProgress.totalBytesExpectedToWrite;
+          const escrito = downloadProgress.totalBytesWritten;
+          if (total > 0) {
+            setProgresso(Math.min(100, Math.round((escrito / total) * 100)));
+          }
+        }
       );
-      setOpcaoSelecionada(null);
-      setComentario('');
+      downloadResumableRef.current = downloadResumable;
 
-      onAvaliacaoEnviada?.(dados, trabalhador);
+      const resultado = await downloadResumable.downloadAsync();
+      if (!resultado?.uri) {
+        throw new Error('Download interrompido.');
+      }
 
-      fecharTimerRef.current = setTimeout(() => {
-        fecharTimerRef.current = null;
-        onClose?.();
-      }, AUTO_CLOSE_MS);
+      setArquivoLocalUri(resultado.uri);
+      setProgresso(100);
+      setEstado('pronto');
     } catch (err) {
-      // Em erro, não agenda auto-fecho para o utilizador ler e corrigir
-      setMensagemErro(
-        err?.message || 'Ocorreu uma falha ao submeter a avaliação.'
+      setErroMsg(
+        err?.message ||
+          'Não foi possível descarregar o APK completo. Tenta novamente.'
       );
-    } finally {
-      setEnviando(false);
+      setEstado('erro');
     }
   };
+
+  const handleInstalar = async () => {
+    const url = String(apkUrl || '').trim();
+    if (!arquivoLocalUri) {
+      if (url) await abrirLinkExterno(url);
+      return;
+    }
+
+    setEstado('instalando');
+    aguardandoRetornoInstalacaoRef.current = true;
+
+    try {
+      const IntentLauncher = await import('expo-intent-launcher');
+      const contentUri = await FileSystem.getContentUriAsync(arquivoLocalUri);
+
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: contentUri,
+        flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
+        type: 'application/vnd.android.package-archive',
+      });
+
+      // Se o instalador retornar sem backgroundar (ex.: diálogo cancelado/concluído)
+      if (aguardandoRetornoInstalacaoRef.current) {
+        aguardandoRetornoInstalacaoRef.current = false;
+        setEstado('concluido');
+      }
+    } catch {
+      aguardandoRetornoInstalacaoRef.current = false;
+      setEstado('pronto');
+      Alert.alert(
+        'Abrir pelo navegador',
+        'Não foi possível abrir o instalador automático. Deseja baixar/instalar pelo navegador?',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Abrir', onPress: () => abrirLinkExterno(url) },
+        ]
+      );
+    }
+  };
+
+  const handleCancelarDownload = async () => {
+    try {
+      if (downloadResumableRef.current) {
+        await downloadResumableRef.current.pauseAsync();
+      }
+    } catch {
+      // Ignora falha ao pausar
+    }
+    setEstado('idle');
+    setProgresso(0);
+  };
+
+  const handleOkConcluido = () => {
+    limparTimerFecho();
+    // Fecho curto após o clique em OK (a app nova já terá substituído o processo se instalou)
+    timeoutFecharRef.current = setTimeout(() => {
+      if (typeof onConcluido === 'function') {
+        onConcluido();
+      } else if (typeof onIgnorar === 'function') {
+        onIgnorar();
+      }
+    }, 300);
+  };
+
+  const bloqueadoParaFechar =
+    obrigatoria || estado === 'baixando' || estado === 'instalando';
 
   return (
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
-      onRequestClose={handleFecharManual}
+      animationType="fade"
+      onRequestClose={() => {
+        if (!bloqueadoParaFechar && typeof onIgnorar === 'function') {
+          onIgnorar();
+        }
+      }}
     >
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerTextWrap}>
-              <Text style={styles.title} numberOfLines={1}>
-                Avaliar {trabalhador?.nome || 'trabalhador'}
-              </Text>
-              <Text style={styles.subtitle} numberOfLines={1}>
-                {trabalhador?.area || trabalhador?.profissao || 'Serviço local'}
-                {trabalhador?.bairro ? ` • ${trabalhador.bairro}` : ''}
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={styles.closeBtn}
-              onPress={handleFecharManual}
-              accessibilityLabel="Fechar avaliação"
-            >
-              <X size={20} color="#E2E8F0" />
-            </TouchableOpacity>
+      <View style={styles.backdrop}>
+        <View style={styles.card}>
+          <View
+            style={[
+              styles.iconWrap,
+              obrigatoria &&
+                estado !== 'pronto' &&
+                estado !== 'concluido' &&
+                styles.iconWrapWarn,
+              (estado === 'pronto' || estado === 'concluido') &&
+                styles.iconWrapSuccess,
+            ]}
+          >
+            {estado === 'pronto' || estado === 'concluido' ? (
+              <CheckCircle2 size={28} color="#15803D" />
+            ) : obrigatoria ? (
+              <AlertTriangle size={28} color="#B45309" />
+            ) : (
+              <Sparkles size={28} color={colors.primary} />
+            )}
           </View>
 
-          <ScrollView
-            style={styles.body}
-            contentContainerStyle={styles.bodyContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {mensagemSucesso ? (
-              <View style={styles.alertSuccess}>
-                <Text style={styles.alertSuccessText}>{mensagemSucesso}</Text>
-              </View>
-            ) : null}
+          <Text style={styles.title}>
+            {estado === 'concluido'
+              ? 'Atualizado com sucesso'
+              : estado === 'instalando'
+                ? 'A instalar...'
+                : estado === 'pronto'
+                  ? 'Pronto para instalar'
+                  : titulo ||
+                    (obrigatoria
+                      ? 'Atualização obrigatória'
+                      : 'Nova versão disponível')}
+          </Text>
 
-            {mensagemErro ? (
-              <View style={styles.alertError}>
-                <Text style={styles.alertErrorText}>{mensagemErro}</Text>
-              </View>
-            ) : null}
-
-            <Text style={styles.sectionLabel}>
-              Como classifica este trabalhador?
-            </Text>
-            <View style={styles.optionsGrid}>
-              {OPCOES_CLASSIFICACAO.map((opcao) => {
-                const marcada = opcaoSelecionada?.nome === opcao.nome;
-                const pontoFmt =
-                  opcao.pontos > 0 ? `+${opcao.pontos}` : `${opcao.pontos}`;
-                return (
-                  <TouchableOpacity
-                    key={opcao.nome}
-                    style={[
-                      styles.optionCard,
-                      marcada && styles.optionCardActive,
-                    ]}
-                    onPress={() => alternarOpcao(opcao)}
-                    activeOpacity={0.85}
-                  >
-                    <View
-                      style={[
-                        styles.checkCircle,
-                        marcada && styles.checkCircleActive,
-                      ]}
-                    >
-                      {marcada ? <Check size={13} color="#FFFFFF" /> : null}
-                    </View>
-                    <View style={styles.optionTextWrap}>
-                      <Text
-                        style={[
-                          styles.optionTitle,
-                          marcada && styles.optionTitleActive,
-                        ]}
-                      >
-                        {opcao.nome}
-                      </Text>
-                      <Text style={styles.optionPoints}>{pontoFmt} pts</Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
+          {versaoNome ? (
+            <View style={styles.versionPill}>
+              <Text style={styles.versionText}>APK completo · v{versaoNome}</Text>
             </View>
+          ) : null}
 
-            <Text style={styles.sectionLabel}>Comentário sobre o serviço</Text>
-            <TextInput
-              style={styles.textArea}
-              value={comentario}
-              onChangeText={setComentario}
-              placeholder="Descreva pontualidade, acabamento e atendimento..."
-              placeholderTextColor={colors.textMuted}
-              multiline
-              numberOfLines={4}
-              textAlignVertical="top"
-            />
+          <Text style={styles.message}>
+            {estado === 'concluido'
+              ? 'Processo concluído. Toque em OK para fechar.'
+              : estado === 'instalando'
+                ? 'Conclua a instalação no ecrã do Android para atualizar o aplicativo.'
+                : estado === 'pronto'
+                  ? 'Download concluído. Toque em «Instalar» para substituir pela nova versão completa.'
+                  : estado === 'erro'
+                    ? erroMsg
+                    : mensagem ||
+                      (obrigatoria
+                        ? 'Esta versão deixou de ser suportada. Baixe o APK completo para continuar.'
+                        : 'Há uma nova versão completa disponível.')}
+          </Text>
 
+          {estado === 'baixando' && (
+            <View style={styles.progressWrap}>
+              <View style={styles.progressHeader}>
+                <View style={styles.progressLeft}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.progressLabel}>A descarregar APK...</Text>
+                </View>
+                <Text style={styles.progressPct}>{progresso}%</Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${progresso}%` }]} />
+              </View>
+            </View>
+          )}
+
+          {estado === 'instalando' && (
+            <View style={styles.statusRow}>
+              <ActivityIndicator size="small" color="#15803D" />
+              <Text style={styles.statusText}>A aguardar instalador do Android...</Text>
+            </View>
+          )}
+
+          {estado === 'idle' && (
             <TouchableOpacity
-              style={[styles.submitBtn, enviando && styles.submitBtnDisabled]}
-              onPress={handleSubmeter}
-              disabled={enviando || Boolean(mensagemSucesso)}
-              activeOpacity={0.88}
+              style={styles.primaryBtn}
+              onPress={handleBaixar}
+              activeOpacity={0.86}
             >
-              {enviando ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Send size={16} color="#FFFFFF" />
-              )}
-              <Text style={styles.submitBtnText}>
-                {enviando ? 'A enviar...' : 'Submeter avaliação'}
-              </Text>
+              <Download size={18} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>Baixar nova versão</Text>
             </TouchableOpacity>
-          </ScrollView>
+          )}
+
+          {estado === 'baixando' && (
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={handleCancelarDownload}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.secondaryBtnText}>Cancelar</Text>
+            </TouchableOpacity>
+          )}
+
+          {estado === 'pronto' && (
+            <TouchableOpacity
+              style={[styles.primaryBtn, styles.installBtn]}
+              onPress={handleInstalar}
+              activeOpacity={0.86}
+            >
+              <CheckCircle2 size={18} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>Instalar</Text>
+            </TouchableOpacity>
+          )}
+
+          {estado === 'concluido' && (
+            <TouchableOpacity
+              style={[styles.primaryBtn, styles.installBtn]}
+              onPress={handleOkConcluido}
+              activeOpacity={0.86}
+            >
+              <Text style={styles.primaryBtnText}>OK</Text>
+            </TouchableOpacity>
+          )}
+
+          {estado === 'erro' && (
+            <>
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={handleBaixar}
+                activeOpacity={0.86}
+              >
+                <RefreshCw size={18} color="#FFFFFF" />
+                <Text style={styles.primaryBtnText}>Tentar novamente</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryBtn}
+                onPress={() => abrirLinkExterno(String(apkUrl || '').trim())}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.secondaryBtnText}>Baixar pelo navegador</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          {!bloqueadoParaFechar &&
+          estado !== 'concluido' &&
+          typeof onIgnorar === 'function' ? (
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={onIgnorar}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.secondaryBtnText}>Mais tarde</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -299,117 +401,134 @@ export default function AvaliarTrabalhadorModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.65)',
-    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(11, 23, 42, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
   },
-  sheet: {
-    maxHeight: '86%',
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    overflow: 'hidden',
+  card: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 22,
+    alignItems: 'center',
+    gap: 10,
+    elevation: 10,
   },
-  header: {
-    backgroundColor: '#0B172A',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+  iconWrap: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  iconWrapWarn: {
+    backgroundColor: '#FEF3C7',
+  },
+  iconWrapSuccess: {
+    backgroundColor: '#DCFCE7',
+  },
+  title: {
+    fontSize: 19,
+    fontWeight: '900',
+    color: colors.text,
+    textAlign: 'center',
+  },
+  versionPill: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  versionText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.primary,
+  },
+  message: {
+    fontSize: 13.5,
+    color: colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginVertical: 4,
+  },
+  progressWrap: {
+    width: '100%',
+    marginTop: 6,
+    gap: 8,
+  },
+  progressHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
   },
-  headerTextWrap: { flex: 1 },
-  title: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
-  subtitle: { color: '#94A3B8', fontSize: 12, marginTop: 2 },
-  closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#1E293B',
+  progressLeft: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
   },
-  body: { backgroundColor: colors.background },
-  bodyContent: { padding: 18, paddingBottom: 32, gap: 12 },
-  alertSuccess: {
-    backgroundColor: '#DCFCE7',
-    borderWidth: 1,
-    borderColor: '#86EFAC',
-    borderRadius: 12,
-    padding: 12,
-  },
-  alertSuccessText: { color: '#166534', fontSize: 12.5, fontWeight: '700' },
-  alertError: {
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    borderRadius: 12,
-    padding: 12,
-  },
-  alertErrorText: { color: '#991B1B', fontSize: 12.5, fontWeight: '700' },
-  sectionLabel: {
-    fontSize: 13.5,
-    fontWeight: '800',
+  progressLabel: {
+    fontSize: 13,
+    fontWeight: '700',
     color: colors.text,
   },
-  optionsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+  progressPct: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: colors.primary,
   },
-  optionCard: {
-    width: '48.6%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: 12,
-    padding: 10,
+  progressTrack: {
+    width: '100%',
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
   },
-  optionCardActive: {
-    backgroundColor: '#EFF6FF',
-    borderColor: colors.primary,
-  },
-  checkCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCircleActive: {
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
     backgroundColor: colors.primary,
-    borderColor: colors.primary,
   },
-  optionTextWrap: { flex: 1 },
-  optionTitle: { fontSize: 12.5, fontWeight: '800', color: colors.text },
-  optionTitleActive: { color: colors.primary },
-  optionPoints: { fontSize: 10.5, color: colors.textMuted, fontWeight: '600' },
-  textArea: {
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: 14,
-    padding: 12,
-    minHeight: 104,
-    fontSize: 13.5,
-    color: colors.text,
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
   },
-  submitBtn: {
+  statusText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  primaryBtn: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     backgroundColor: colors.primary,
-    paddingVertical: 13,
+    paddingVertical: 14,
     borderRadius: 14,
     marginTop: 4,
   },
-  submitBtnDisabled: { opacity: 0.65 },
-  submitBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  installBtn: {
+    backgroundColor: '#15803D',
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 14.5,
+  },
+  secondaryBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
+  secondaryBtnText: {
+    color: colors.textMuted,
+    fontWeight: '700',
+    fontSize: 13,
+  },
 });

@@ -40,6 +40,10 @@ import {
 import { colors } from '../theme/colors';
 import AppHeader from '../components/AppHeader';
 import * as apiModule from '../services/api';
+import {
+  guardarAvaliacoesOffline,
+  lerAvaliacoesOffline,
+} from '../services/offlineCache';
 
 const PAISES = ['+258', '+27', '+265', '+255'];
 
@@ -197,6 +201,7 @@ export default function MeuPerfilScreen({
   const scrollRef = useRef(null);
   const perfilInicialRef = useRef({});
   const camposAlteradosRef = useRef(new Set());
+  const ultimoIdRef = useRef(usuario?.id ?? usuario?._id ?? '');
 
   const listaAreas = useMemo(() => {
     if (!Array.isArray(areas) || areas.length === 0) return AREAS_PADRAO;
@@ -220,8 +225,14 @@ export default function MeuPerfilScreen({
   useEffect(() => {
     if (!usuario) return;
     const prox = normalizarPerfil(usuario, isTrabalhador);
+    const mudouConta = String(ultimoIdRef.current) !== String(prox.id);
+    ultimoIdRef.current = prox.id;
+
     perfilInicialRef.current = prox;
     camposAlteradosRef.current = new Set();
+    if (mudouConta) {
+      setFotoLocal(null);
+    }
 
     setProfileData({
       ...prox,
@@ -289,6 +300,7 @@ export default function MeuPerfilScreen({
             ? dados.data
             : [];
         setAvaliacoes(lista);
+        await guardarAvaliacoesOffline(profileData.id, lista);
         return;
       }
 
@@ -298,13 +310,17 @@ export default function MeuPerfilScreen({
         token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
       );
       if (!res.ok) {
-        setAvaliacoes([]);
+        const cached = await lerAvaliacoesOffline(profileData.id);
+        setAvaliacoes(cached?.items ?? []);
         return;
       }
       const dados = await res.json();
-      setAvaliacoes(Array.isArray(dados) ? dados : dados?.data || []);
+      const lista = Array.isArray(dados) ? dados : dados?.data || [];
+      setAvaliacoes(lista);
+      await guardarAvaliacoesOffline(profileData.id, lista);
     } catch {
-      setAvaliacoes([]);
+      const cached = await lerAvaliacoesOffline(profileData.id);
+      setAvaliacoes(cached?.items ?? []);
     } finally {
       setCarregandoAvaliacoes(false);
     }
@@ -605,14 +621,6 @@ export default function MeuPerfilScreen({
             <View />
           )}
 
-          <Text style={styles.contextTitle} numberOfLines={1}>
-            {ehAdmin
-              ? 'Meu Perfil (Admin)'
-              : ehProfissional
-                ? 'Perfil de Trabalhador'
-                : 'Meu Perfil'}
-          </Text>
-
           {onLogout ? (
             <TouchableOpacity
               style={styles.logoutBtn}
@@ -626,6 +634,14 @@ export default function MeuPerfilScreen({
             <View />
           )}
         </View>
+
+        <Text style={styles.contextTitle} numberOfLines={1}>
+          {ehAdmin
+            ? 'Meu Perfil (Admin)'
+            : ehProfissional
+              ? 'Perfil de Trabalhador'
+              : 'Meu Perfil'}
+        </Text>
 
         <View style={styles.heroCard}>
           <View style={styles.heroTop}>
@@ -1150,11 +1166,12 @@ const styles = StyleSheet.create({
   backRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   backText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
   contextTitle: {
-    flex: 1,
     textAlign: 'center',
     color: colors.text,
     fontWeight: '800',
-    fontSize: 14,
+    fontSize: 15,
+    marginTop: 2,
+    marginBottom: 2,
   },
   logoutBtn: {
     flexDirection: 'row',

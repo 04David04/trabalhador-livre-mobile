@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -61,6 +61,15 @@ export default function RecuperarSenhaScreen({
   const [carregando, setCarregando] = useState(false);
   const [notificacao, setNotificacao] = useState({ tipo: '', mensagem: '' });
 
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const validacaoSenha = useMemo(() => {
     const s = novaSenha || '';
     return {
@@ -74,15 +83,24 @@ export default function RecuperarSenhaScreen({
   const senhasDiferentes =
     novaSenha !== '' && confirmarSenha !== '' && novaSenha !== confirmarSenha;
 
+  const limparNotificacao = () => {
+    setNotificacao({ tipo: '', mensagem: '' });
+  };
+
   const handleEmailChange = (valor) => {
     setEmail(valor);
-    setNotificacao({ tipo: '', mensagem: '' });
+    limparNotificacao();
     if (fase !== 'VERIFICAR') {
       setFase('VERIFICAR');
       setCodigo('');
       setNovaSenha('');
       setConfirmarSenha('');
     }
+  };
+
+  const handleCodigoChange = (valor) => {
+    setCodigo(valor);
+    limparNotificacao();
   };
 
   const handleVerificarConta = async () => {
@@ -93,9 +111,11 @@ export default function RecuperarSenhaScreen({
     }
 
     setCarregando(true);
-    setNotificacao({ tipo: '', mensagem: '' });
+    limparNotificacao();
     try {
       const dados = await verificarContaRecuperacao(emailLimpo);
+      if (!mountedRef.current) return;
+
       const jaTemPedidoValido = Boolean(
         dados?.pedidoAtivo ?? dados?.codigoAtivo ?? dados?.tokenAtivo
       );
@@ -116,21 +136,25 @@ export default function RecuperarSenhaScreen({
         });
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotificacao({
         tipo: 'erro',
         mensagem: err?.message || 'Erro ao verificar a conta.',
       });
     } finally {
-      setCarregando(false);
+      if (mountedRef.current) {
+        setCarregando(false);
+      }
     }
   };
 
   const handleEnviarCodigo = async () => {
     const emailLimpo = email.trim().toLowerCase();
     setCarregando(true);
-    setNotificacao({ tipo: '', mensagem: '' });
+    limparNotificacao();
     try {
       await solicitarRecuperacaoSenha(emailLimpo);
+      if (!mountedRef.current) return;
       setFase('CODIGO');
       setNotificacao({
         tipo: 'sucesso',
@@ -138,12 +162,15 @@ export default function RecuperarSenhaScreen({
           'Código enviado! Verifique a caixa de entrada ou o spam e insira o código abaixo.',
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotificacao({
         tipo: 'erro',
         mensagem: err?.message || 'Erro ao enviar código de recuperação.',
       });
     } finally {
-      setCarregando(false);
+      if (mountedRef.current) {
+        setCarregando(false);
+      }
     }
   };
 
@@ -155,7 +182,7 @@ export default function RecuperarSenhaScreen({
       });
       return;
     }
-    setNotificacao({ tipo: '', mensagem: '' });
+    limparNotificacao();
     setFase('REDEFINIR');
   };
 
@@ -183,25 +210,32 @@ export default function RecuperarSenhaScreen({
     }
 
     setCarregando(true);
-    setNotificacao({ tipo: '', mensagem: '' });
+    limparNotificacao();
     try {
       await redefinirSenha({
         email: email.trim().toLowerCase(),
         codigo: codigoLimpo,
         novaSenha,
       });
+      if (!mountedRef.current) return;
+      setCodigo('');
+      setNovaSenha('');
+      setConfirmarSenha('');
       setFase('CONCLUIDO');
       setNotificacao({
         tipo: 'sucesso',
         mensagem: 'Palavra-passe redefinida com sucesso! Já pode iniciar sessão.',
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotificacao({
         tipo: 'erro',
         mensagem: err?.message || 'Código inválido ou expirado.',
       });
     } finally {
-      setCarregando(false);
+      if (mountedRef.current) {
+        setCarregando(false);
+      }
     }
   };
 
@@ -290,7 +324,7 @@ export default function RecuperarSenhaScreen({
                         placeholder="Ex: 482910"
                         placeholderTextColor={colors.textMuted}
                         value={codigo}
-                        onChangeText={setCodigo}
+                        onChangeText={handleCodigoChange}
                         editable={!carregando && fase !== 'CONCLUIDO'}
                         keyboardType="number-pad"
                         maxLength={6}
@@ -310,7 +344,10 @@ export default function RecuperarSenhaScreen({
                         placeholderTextColor={colors.textMuted}
                         secureTextEntry={!mostrarSenha}
                         value={novaSenha}
-                        onChangeText={setNovaSenha}
+                        onChangeText={(v) => {
+                          setNovaSenha(v);
+                          limparNotificacao();
+                        }}
                       />
                       <TouchableOpacity
                         onPress={() => setMostrarSenha((prev) => !prev)}
@@ -354,7 +391,10 @@ export default function RecuperarSenhaScreen({
                         placeholderTextColor={colors.textMuted}
                         secureTextEntry={!mostrarSenha}
                         value={confirmarSenha}
-                        onChangeText={setConfirmarSenha}
+                        onChangeText={(v) => {
+                          setConfirmarSenha(v);
+                          limparNotificacao();
+                        }}
                       />
                     </View>
                     {senhasDiferentes && (

@@ -13,6 +13,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import NetInfo from '@react-native-community/netinfo';
 import {
   Search,
   MapPin,
@@ -29,6 +30,10 @@ import {
 import { colors } from '../theme/colors';
 import AppHeader from '../components/AppHeader';
 import * as apiModule from '../services/api';
+import {
+  guardarTrabalhadoresOffline,
+  lerTrabalhadoresOffline,
+} from '../services/offlineCache';
 
 const CATEGORIAS_FALLBACK = [
   'Cabeleireiro / Barbeiro',
@@ -46,51 +51,6 @@ const CATEGORIAS_FALLBACK = [
   'Serralheiro',
   'Técnico de Frigoríficos e AC',
   'Técnico de Informática',
-];
-
-const TRABALHADORES_DEMO = [
-  {
-    id: 'demo-1',
-    nome: 'Armindo Macamo',
-    area: 'Eletricista',
-    bairro: 'Coalane',
-    disponivel: true,
-    domicilio: true,
-    verificado: true,
-    avaliacao: 4.9,
-    total_avaliacoes: 24,
-    telefone: '258841234567',
-    whatsapp: '258841234567',
-    resumo: 'Quadros elétricos, disjuntores e reparação de falhas residenciais.',
-  },
-  {
-    id: 'demo-2',
-    nome: 'Helena Chissano',
-    area: 'Canalizador / Encanador',
-    bairro: 'Maquival',
-    disponivel: true,
-    domicilio: true,
-    verificado: true,
-    avaliacao: 4.8,
-    total_avaliacoes: 17,
-    telefone: '258847654321',
-    whatsapp: '258847654321',
-    resumo: 'Canalização, desentupimento, bombas de água e infiltrações.',
-  },
-  {
-    id: 'demo-3',
-    nome: 'Custódio Nhantumbo',
-    area: 'Técnico de Frigoríficos e AC',
-    bairro: 'Chuabo Dembe',
-    disponivel: false,
-    domicilio: false,
-    verificado: false,
-    avaliacao: 4.6,
-    total_avaliacoes: 9,
-    telefone: '258865550199',
-    whatsapp: '258865550199',
-    resumo: 'Limpeza, carga de gás e reparação de ar condicionado e geleiras.',
-  },
 ];
 
 function normalizarNumero(valor, codigoPais = '258') {
@@ -162,6 +122,23 @@ function normalizarLista(payload) {
   });
 }
 
+function formatarAvisoOffline(cache, semFetcher = false) {
+  if (!cache?.items?.length) {
+    return semFetcher
+      ? 'Catálogo indisponível e sem dados guardados offline.'
+      : 'Sem ligação ao servidor e sem dados guardados offline.';
+  }
+  const hora = cache.updatedAt
+    ? new Date(cache.updatedAt).toLocaleTimeString('pt-PT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+  return hora
+    ? `Sem ligação — a mostrar lista guardada às ${hora}.`
+    : 'Sem ligação — a mostrar lista guardada.';
+}
+
 export default function TrabalhadoresScreen({
   categoriaInicial = 'Todas',
   areas = [],
@@ -226,17 +203,20 @@ export default function TrabalhadoresScreen({
           apiModule.buscarTrabalhadores || apiModule.buscarProfissionais;
 
         if (typeof fetcher !== 'function') {
-          setTrabalhadores(TRABALHADORES_DEMO);
-          setAvisoRede('Exemplos locais ativos.');
+          const cached = await lerTrabalhadoresOffline();
+          setTrabalhadores(cached?.items ?? []);
+          setAvisoRede(formatarAvisoOffline(cached, true));
           return;
         }
 
         const dados = await fetcher(token);
         const normalizados = normalizarLista(dados);
-        setTrabalhadores(normalizados.length > 0 ? normalizados : []);
+        setTrabalhadores(normalizados);
+        await guardarTrabalhadoresOffline(normalizados);
       } catch {
-        setTrabalhadores(TRABALHADORES_DEMO);
-        setAvisoRede('Sem ligação ao servidor — exemplos locais.');
+        const cached = await lerTrabalhadoresOffline();
+        setTrabalhadores(cached?.items ?? []);
+        setAvisoRede(formatarAvisoOffline(cached, false));
       } finally {
         setCarregando(false);
         setAtualizando(false);
@@ -247,6 +227,20 @@ export default function TrabalhadoresScreen({
 
   useEffect(() => {
     carregarTrabalhadores(false);
+  }, [carregarTrabalhadores]);
+
+  useEffect(() => {
+    let estavaOffline = false;
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      const online = Boolean(
+        state.isConnected && state.isInternetReachable !== false
+      );
+      if (online && estavaOffline) {
+        carregarTrabalhadores(true);
+      }
+      estavaOffline = !online;
+    });
+    return () => unsubscribe();
   }, [carregarTrabalhadores]);
 
   const filtrados = useMemo(() => {

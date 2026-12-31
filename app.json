@@ -1,27 +1,43 @@
 {
   "expo": {
-    "name": "trabalhador-livre-mobile",
+    "name": "Trabalhador Livre",
     "slug": "trabalhador-livre-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/icone.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/icone.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000080"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.trabalhadorlivre.trabalhadorlivremobile"
     },
     "android": {
+      "package": "com.trabalhadorlivre.trabalhadorlivremobile",
+      "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+        "foregroundImage": "./assets/icone.png",
+        "backgroundColor": "#000080"
+      },
+      "permissions": [
+        "REQUEST_INSTALL_PACKAGES"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/icone.png"
     },
     "plugins": [
-      "expo-status-bar"
-    ]
+      "expo-status-bar",
+      "expo-secure-store"
+    ],
+    "extra": {
+      "apiUrl": "https://api.trabalhadorlivre.com",
+      "eas": {
+        "projectId": "fdb9591b-6d15-4497-a7c9-109bb8920146"
+      }
+    }
   }
 }

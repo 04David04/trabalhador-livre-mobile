@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import NetInfo from '@react-native-community/netinfo';
 
 import HomeScreen from './src/screens/HomeScreen';
 import TrabalhadoresScreen from './src/screens/TrabalhadoresScreen';
@@ -10,11 +14,24 @@ import CadastroClienteScreen from './src/screens/CadastroClienteScreen';
 import MeuPerfilScreen from './src/screens/MeuPerfilScreen';
 import RecuperarSenhaScreen from './src/screens/RecuperarSenhaScreen';
 import AvaliarTrabalhadorModal from './src/components/AvaliarTrabalhadorModal';
+import AtualizacaoAppModal from './src/components/AtualizacaoAppModal';
 import * as apiModule from './src/services/api';
+import {
+  guardarAnunciosOffline,
+  guardarAreasOffline,
+  lerAnunciosOffline,
+  lerAreasOffline,
+} from './src/services/offlineCache';
 import SobreNosScreen from './src/screens/SobreNosScreen';
 import AjudaSuporteScreen from './src/screens/AjudaSuporteScreen';
 import TermosCondicoesScreen from './src/screens/TermosCondicoesScreen';
+import Constants from 'expo-constants';
 
+const APP_VERSION_CODE =
+  Number(Constants.expoConfig?.android?.versionCode) || 1;
+
+const CHAVE_SESSAO_UX = '@tl:sessao_ux:v1';
+const CHAVE_TOKEN = 'tl_auth_token';
 
 
 const AREAS_FALLBACK = [
@@ -34,6 +51,13 @@ const AREAS_FALLBACK = [
   'Técnico de Frigoríficos e AC',
   'Técnico de Informática',
 ];
+
+function extrairLista(resposta) {
+  if (Array.isArray(resposta)) return resposta;
+  if (Array.isArray(resposta?.data)) return resposta.data;
+  if (Array.isArray(resposta?.items)) return resposta.items;
+  return [];
+}
 
 function normalizarRole(candidato) {
   const rolesArray = Array.isArray(candidato?.roles)
@@ -136,14 +160,61 @@ function extrairSessao(payload, tokenFallback = null) {
   };
 }
 
+async function guardarSessaoPersistida(usuario, token, lembrar) {
+  try {
+    if (!lembrar || !usuario) {
+      await AsyncStorage.removeItem(CHAVE_SESSAO_UX);
+      await SecureStore.deleteItemAsync(CHAVE_TOKEN);
+      return;
+    }
+
+    const resumo = {
+      id: usuario.id ?? usuario._id ?? null,
+      nome: usuario.nome || '',
+      role: usuario.role || 'cliente',
+      pedido_promocao: usuario.pedido_promocao || 'nenhum',
+      pedido_promocao_obs: usuario.pedido_promocao_obs || '',
+      isTrabalhador: Boolean(usuario.isTrabalhador),
+    };
+
+    await AsyncStorage.setItem(CHAVE_SESSAO_UX, JSON.stringify(resumo));
+    if (token) {
+      await SecureStore.setItemAsync(CHAVE_TOKEN, String(token));
+    }
+  } catch {
+    // Falha silenciosa de persistência
+  }
+}
+
+async function restaurarSessaoPersistida() {
+  try {
+    const raw = await AsyncStorage.getItem(CHAVE_SESSAO_UX);
+    const tokenGuardado = await SecureStore.getItemAsync(CHAVE_TOKEN);
+    if (!raw && !tokenGuardado) {
+      return { usuario: null, token: null, lembrar: false };
+    }
+
+    const usuario = raw ? JSON.parse(raw) : null;
+    return {
+      usuario,
+      token: tokenGuardado || null,
+      lembrar: Boolean(usuario || tokenGuardado),
+    };
+  } catch {
+    return { usuario: null, token: null, lembrar: false };
+  }
+}
+
 export default function App() {
-  // 'home' | 'trabalhadores' | 'detalhe' | 'login' | 'cadastro' | 'perfil' | 'recuperar'
+  // 'home' | 'trabalhadores' | 'detalhe' | 'login' | 'cadastro' | 'perfil' | 'recuperar' | 'sobre' | 'ajuda' | 'termos'
   const [ecra, setEcra] = useState('home');
   const [ecraAnterior, setEcraAnterior] = useState('home');
   const [motivoBloqueio, setMotivoBloqueio] = useState('');
 
   const [areasDetalhe, setAreasDetalhe] = useState([]);
   const [areasNomes, setAreasNomes] = useState(AREAS_FALLBACK);
+  const [anunciosGlobais, setAnunciosGlobais] = useState([]);
+  const [atualizacaoApp, setAtualizacaoApp] = useState(null);
 
   const [categoriaSelecionada, setCategoriaSelecionada] = useState('Todas');
   const [trabalhadorSelecionado, setTrabalhadorSelecionado] = useState(null);
@@ -153,6 +224,23 @@ export default function App() {
   const [usuario, setUsuario] = useState(null);
   const [token, setToken] = useState(null);
   const [lembrarSessao, setLembrarSessao] = useState(false);
+
+  const mountedRef = useRef(true);
+  const syncEmCursoRef = useRef(false);
+  const estavaOfflineRef = useRef(false);
+  const appStateRef = useRef(AppState.currentState);
+  const sessaoRef = useRef({ usuario: null, token: null });
+
+  useEffect(() => {
+    sessaoRef.current = { usuario, token };
+  }, [usuario, token]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isAuthenticated = Boolean(usuario);
   const roleUsuario = normalizarRole(usuario);
@@ -173,36 +261,206 @@ export default function App() {
       ''
   ).trim();
 
+  const revalidarSessaoEmSegundoPlano = useCallback(async (uAtual, tAtual) => {
+    if (!tAtual || typeof apiModule.validarSessao !== 'function') return;
+    try {
+      const idAlvo = uAtual?.id ?? uAtual?._id ?? null;
+      const resposta = await apiModule.validarSessao(idAlvo, tAtual);
+      if (!mountedRef.current) return;
+
+      const { usuario: atualizado } = extrairSessao(resposta, tAtual);
+      if (atualizado) {
+        const merged = { ...(uAtual || {}), ...atualizado };
+        setUsuario(merged);
+        await guardarSessaoPersistida(merged, tAtual, true);
+      }
+    } catch (err) {
+      if (!mountedRef.current || !err?.isAuthError) return;
+      setUsuario(null);
+      setToken(null);
+      setLembrarSessao(false);
+      await guardarSessaoPersistida(null, null, false);
+    }
+  }, []);
+
+  const sincronizarDadosPublicos = useCallback(
+    async ({ revalidarSessao = false } = {}) => {
+      if (syncEmCursoRef.current) return;
+      syncEmCursoRef.current = true;
+
+      try {
+        const tarefas = [];
+
+        if (typeof apiModule.buscarAreas === 'function') {
+          tarefas.push(
+            apiModule
+              .buscarAreas()
+              .then((res) => ({ tipo: 'areas', res }))
+              .catch(() => null)
+          );
+        }
+
+        if (typeof apiModule.buscarAnuncios === 'function') {
+          tarefas.push(
+            apiModule
+              .buscarAnuncios()
+              .then((res) => ({ tipo: 'anuncios', res }))
+              .catch(() => null)
+          );
+        }
+
+        if (typeof apiModule.buscarVersaoApp === 'function') {
+          tarefas.push(
+            apiModule
+              .buscarVersaoApp()
+              .then((res) => ({ tipo: 'versao', res }))
+              .catch(() => null)
+          );
+        }
+
+        const resultados = await Promise.all(tarefas);
+        if (!mountedRef.current) return;
+
+        let houveAtualizacao = false;
+
+        for (const item of resultados) {
+          if (!item) continue;
+
+          if (item.tipo === 'areas') {
+            const lista = extrairLista(item.res);
+            if (lista.length > 0) {
+              const ordenadas = [...lista].sort((a, b) =>
+                String(a?.nome || '').localeCompare(String(b?.nome || ''), 'pt')
+              );
+              setAreasDetalhe(ordenadas);
+              setAreasNomes(ordenadas.map((a) => a.nome).filter(Boolean));
+              await guardarAreasOffline(ordenadas);
+              houveAtualizacao = true;
+            }
+          }
+
+          if (item.tipo === 'anuncios') {
+            const lista = extrairLista(item.res);
+            if (lista.length > 0) {
+              const ordenados = [...lista].sort(
+                (a, b) => (Number(a?.ordem) || 0) - (Number(b?.ordem) || 0)
+              );
+              setAnunciosGlobais(ordenados);
+              await guardarAnunciosOffline(ordenados);
+            }
+          }
+
+          if (item.tipo === 'versao' && item.res) {
+            const cfg = item.res?.data || item.res;
+            const latest = Number(cfg?.latestVersionCode) || 0;
+            const minSupported = Number(cfg?.minSupportedVersionCode) || 0;
+
+            if (APP_VERSION_CODE < minSupported) {
+              setAtualizacaoApp({
+                obrigatoria: true,
+                versaoNome: cfg.latestVersionName || String(latest),
+                titulo: cfg.titulo || 'Atualização obrigatória',
+                mensagem: cfg.mensagem || '',
+                apkUrl: cfg.apkUrl || '',
+              });
+            } else if (APP_VERSION_CODE < latest) {
+              setAtualizacaoApp({
+                obrigatoria: false,
+                versaoNome: cfg.latestVersionName || String(latest),
+                titulo: cfg.titulo || 'Nova versão disponível',
+                mensagem: cfg.mensagem || '',
+                apkUrl: cfg.apkUrl || '',
+              });
+            } else {
+              setAtualizacaoApp(null);
+            }
+          }
+        }
+
+        if (houveAtualizacao && mountedRef.current) {
+          setRefreshCatalogoKey((prev) => prev + 1);
+        }
+
+        if (revalidarSessao) {
+          const { usuario: uAtual, token: tAtual } = sessaoRef.current;
+          await revalidarSessaoEmSegundoPlano(uAtual, tAtual);
+        }
+      } finally {
+        syncEmCursoRef.current = false;
+      }
+    },
+    [revalidarSessaoEmSegundoPlano]
+  );
+
+  // Hidrata sessão, áreas e anúncios da cache local e sincroniza em segundo plano
   useEffect(() => {
     let ativo = true;
 
-    async function carregarAreas() {
-      if (typeof apiModule.buscarAreas !== 'function') return;
-      try {
-        const resposta = await apiModule.buscarAreas();
-        const lista = Array.isArray(resposta)
-          ? resposta
-          : Array.isArray(resposta?.data)
-            ? resposta.data
-            : [];
+    async function hidratarTudo() {
+      const [sessao, areasCache, anunciosCache] = await Promise.all([
+        restaurarSessaoPersistida(),
+        lerAreasOffline(),
+        lerAnunciosOffline(),
+      ]);
 
-        if (!ativo || lista.length === 0) return;
+      if (!ativo || !mountedRef.current) return;
 
-        const ordenadas = [...lista].sort((a, b) =>
-          String(a?.nome || '').localeCompare(String(b?.nome || ''), 'pt')
-        );
-        setAreasDetalhe(ordenadas);
-        setAreasNomes(ordenadas.map((a) => a.nome).filter(Boolean));
-      } catch {
-        // Mantém AREAS_FALLBACK em caso de falha de rede
+      if (sessao.usuario) setUsuario(sessao.usuario);
+      if (sessao.token) setToken(sessao.token);
+      setLembrarSessao(Boolean(sessao.lembrar));
+
+      if (Array.isArray(areasCache) && areasCache.length > 0) {
+        setAreasDetalhe(areasCache);
+        setAreasNomes(areasCache.map((a) => a.nome).filter(Boolean));
       }
+
+      if (Array.isArray(anunciosCache?.items) && anunciosCache.items.length > 0) {
+        setAnunciosGlobais(anunciosCache.items);
+      }
+
+      await sincronizarDadosPublicos({
+        revalidarSessao: Boolean(sessao.token),
+      });
     }
 
-    carregarAreas();
+    hidratarTudo();
     return () => {
       ativo = false;
     };
-  }, []);
+  }, [sincronizarDadosPublicos]);
+
+  // Revalidação autónoma na reconexão (NetInfo) e ao regressar ao foreground (AppState)
+  useEffect(() => {
+    const unsubNet = NetInfo.addEventListener((state) => {
+      const online = Boolean(
+        state.isConnected && state.isInternetReachable !== false
+      );
+      if (!online) {
+        estavaOfflineRef.current = true;
+        return;
+      }
+      if (estavaOfflineRef.current) {
+        estavaOfflineRef.current = false;
+        sincronizarDadosPublicos({ revalidarSessao: true });
+      }
+    });
+
+    const subAppState = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (
+        (prevState === 'background' || prevState === 'inactive') &&
+        nextState === 'active'
+      ) {
+        sincronizarDadosPublicos({ revalidarSessao: true });
+      }
+    });
+
+    return () => {
+      unsubNet();
+      subAppState.remove();
+    };
+  }, [sincronizarDadosPublicos]);
 
   const irParaHome = () => setEcra('home');
 
@@ -252,10 +510,12 @@ export default function App() {
       novoToken
     );
 
+    const deveLembrar = Boolean(lembrar);
     setUsuario(sessaoUsuario);
     setToken(sessaoToken);
-    setLembrarSessao(Boolean(lembrar));
+    setLembrarSessao(deveLembrar);
     setMotivoBloqueio('');
+    guardarSessaoPersistida(sessaoUsuario, sessaoToken, deveLembrar);
 
     const destino =
       ecraAnterior &&
@@ -273,10 +533,11 @@ export default function App() {
     setLembrarSessao(false);
     setMotivoBloqueio('');
     setTrabalhadorParaAvaliar(null);
+    guardarSessaoPersistida(null, null, false);
     setEcra('home');
   };
 
-   const handleAtualizarUsuario = (dadosAtualizados) => {
+  const handleAtualizarUsuario = (dadosAtualizados) => {
     setUsuario((prev) => {
       const { usuario: extraido } = extrairSessao(dadosAtualizados);
       const merged = {
@@ -292,7 +553,7 @@ export default function App() {
         roleStr === 'admin' ||
         pedidoStr === 'aprovado';
 
-      return {
+      const proximo = {
         ...merged,
         role: roleStr,
         pedido_promocao: ehTrab ? 'aprovado' : pedidoStr,
@@ -302,6 +563,11 @@ export default function App() {
           '',
         isTrabalhador: ehTrab,
       };
+
+      if (lembrarSessao) {
+        guardarSessaoPersistida(proximo, token, true);
+      }
+      return proximo;
     });
   };
 
@@ -340,7 +606,6 @@ export default function App() {
         pedidoAtual === 'aprovado',
     });
   };
-
 
   const avaliarTrabalhador = (trabalhador) => {
     if (!isAuthenticated) {
@@ -395,7 +660,6 @@ export default function App() {
           onNavigateSobre={() => setEcra('sobre')}
           onNavigateAjuda={() => setEcra('ajuda')}
           onNavigateTermos={() => setEcra('termos')}
-
         />
       )}
 
@@ -415,7 +679,6 @@ export default function App() {
           onNavigateSobre={() => setEcra('sobre')}
           onNavigateAjuda={() => setEcra('ajuda')}
           onNavigateTermos={() => setEcra('termos')}
-
         />
       )}
 
@@ -443,35 +706,34 @@ export default function App() {
           onNavigateSobre={() => setEcra('sobre')}
           onNavigateAjuda={() => setEcra('ajuda')}
           onNavigateTermos={() => setEcra('termos')}
-
         />
       )}
 
       {ecra === 'perfil' && (
-       <MeuPerfilScreen
-        key={`perfil-${usuario?.id ?? 'none'}-${roleUsuario}-${pedidoUsuario}`}
-        usuario={usuario}
-        token={token}
-        isTrabalhador={isTrabalhador}
-        areas={areasNomes}
-        areasDetalhe={areasDetalhe}
-        onVoltar={irParaHome}
-        onLogout={handleLogout}
-        onAtualizarUsuario={handleAtualizarUsuario}
-        onConverterTrabalhador={handleConverterTrabalhador}
-        userName={userName}
-        isAuthenticated={isAuthenticated}
-        onNavigateHome={irParaHome}
-        onNavigateTrabalhadores={() => irParaTrabalhadores()}
-        onNavigateMeuPerfil={abrirMeuPerfil}
-        onNavigateEntrar={() => abrirLogin()}
-        onNavigateCadastro={abrirCadastro}
-        onNavigateSobre={() => setEcra('sobre')}
-        onNavigateAjuda={() => setEcra('ajuda')}
-        onNavigateTermos={() => setEcra('termos')}
-
-      />
+        <MeuPerfilScreen
+          key={`perfil-${usuario?.id ?? 'none'}-${roleUsuario}-${pedidoUsuario}`}
+          usuario={usuario}
+          token={token}
+          isTrabalhador={isTrabalhador}
+          areas={areasNomes}
+          areasDetalhe={areasDetalhe}
+          onVoltar={irParaHome}
+          onLogout={handleLogout}
+          onAtualizarUsuario={handleAtualizarUsuario}
+          onConverterTrabalhador={handleConverterTrabalhador}
+          userName={userName}
+          isAuthenticated={isAuthenticated}
+          onNavigateHome={irParaHome}
+          onNavigateTrabalhadores={() => irParaTrabalhadores()}
+          onNavigateMeuPerfil={abrirMeuPerfil}
+          onNavigateEntrar={() => abrirLogin()}
+          onNavigateCadastro={abrirCadastro}
+          onNavigateSobre={() => setEcra('sobre')}
+          onNavigateAjuda={() => setEcra('ajuda')}
+          onNavigateTermos={() => setEcra('termos')}
+        />
       )}
+
       {ecra === 'detalhe' && (
         <DetalheTrabalhadorScreen
           key={`detalhe-${trabalhadorSelecionado?.id ?? trabalhadorSelecionado?._id ?? 'sem-id'}`}
@@ -482,14 +744,6 @@ export default function App() {
           isAuthenticated={isAuthenticated}
           isTrabalhador={isTrabalhador}
           onVoltar={() => setEcra('trabalhadores')}
-          onAtualizarUsuario={handleAtualizarUsuario}
-          onConverterTrabalhador={handleConverterTrabalhador}
-          onAbrirMeuPerfil={abrirMeuPerfil}
-          onAbrirLogin={() => abrirLogin()}
-          onAbrirCadastro={abrirCadastro}
-          onAbrirSobre={() => setEcra('sobre')}
-          onAbrirAjuda={() => setEcra('ajuda')}
-          onAbrirTermos={() => setEcra('termos')} 
           onSolicitarLogin={abrirLogin}
           onAvaliarTrabalhador={avaliarTrabalhador}
           onNavigateHome={irParaHome}
@@ -502,8 +756,6 @@ export default function App() {
           onNavigateTermos={() => setEcra('termos')}
         />
       )}
-
-
 
       {ecra === 'trabalhadores' && (
         <TrabalhadoresScreen
@@ -533,6 +785,7 @@ export default function App() {
       {ecra === 'home' && (
         <HomeScreen
           areas={areasDetalhe}
+          anuncios={anunciosGlobais}
           user={usuario}
           userName={userName}
           isAuthenticated={isAuthenticated}
@@ -565,6 +818,7 @@ export default function App() {
           onNavigateTermos={() => setEcra('termos')}
         />
       )}
+
       {ecra === 'ajuda' && (
         <AjudaSuporteScreen
           isAuthenticated={isAuthenticated}
@@ -583,7 +837,7 @@ export default function App() {
         />
       )}
 
-            {ecra === 'termos' && (
+      {ecra === 'termos' && (
         <TermosCondicoesScreen
           isAuthenticated={isAuthenticated}
           isTrabalhador={isTrabalhador}
@@ -601,9 +855,6 @@ export default function App() {
         />
       )}
 
-
-
-
       <AvaliarTrabalhadorModal
         visible={Boolean(trabalhadorParaAvaliar)}
         trabalhador={trabalhadorParaAvaliar}
@@ -613,6 +864,21 @@ export default function App() {
         onClose={() => setTrabalhadorParaAvaliar(null)}
         onSolicitarLogin={abrirLogin}
         onAvaliacaoEnviada={handleAvaliacaoEnviada}
+      />
+
+      <AtualizacaoAppModal
+        visible={Boolean(atualizacaoApp)}
+        obrigatoria={Boolean(atualizacaoApp?.obrigatoria)}
+        versaoNome={atualizacaoApp?.versaoNome}
+        titulo={atualizacaoApp?.titulo}
+        mensagem={atualizacaoApp?.mensagem}
+        apkUrl={atualizacaoApp?.apkUrl}
+        onIgnorar={() => {
+          if (!atualizacaoApp?.obrigatoria) {
+            setAtualizacaoApp(null);
+          }
+        }}
+        onConcluido={() => setAtualizacaoApp(null)}
       />
     </SafeAreaProvider>
   );

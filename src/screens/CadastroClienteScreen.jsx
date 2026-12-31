@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -28,6 +28,7 @@ import AppHeader from '../components/AppHeader';
 import * as apiModule from '../services/api';
 
 const CODIGOS_PAIS = ['+258', '+27', '+265', '+255'];
+const REDIRECT_DELAY_MS = 900;
 
 export default function CadastroClienteScreen({
   usuarioLogado = null,
@@ -48,6 +49,8 @@ export default function CadastroClienteScreen({
   onNavigateTermos,
 }) {
   const sessaoUsuario = usuarioLogado || user;
+  const redirectTimerRef = useRef(null);
+  const mountedRef = useRef(true);
 
   const [formData, setFormData] = useState({
     nome: '',
@@ -64,6 +67,21 @@ export default function CadastroClienteScreen({
   const [mensagemSucesso, setMensagemSucesso] = useState('');
   const [mensagemErro, setMensagemErro] = useState('');
   const [erroSenhaFraca, setErroSenhaFraca] = useState(false);
+
+  const limparRedirectTimer = () => {
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      limparRedirectTimer();
+    };
+  }, []);
 
   const setCampo = (campo, valor) => {
     setFormData((prev) => ({ ...prev, [campo]: valor }));
@@ -84,7 +102,21 @@ export default function CadastroClienteScreen({
     formData.confirmarSenha !== '' &&
     formData.senha !== formData.confirmarSenha;
 
+  const agendarConclusaoCadastro = (payloadSessao) => {
+    limparRedirectTimer();
+    redirectTimerRef.current = setTimeout(() => {
+      redirectTimerRef.current = null;
+      if (!mountedRef.current) return;
+      if (onCadastroSucesso) {
+        onCadastroSucesso(payloadSessao);
+      } else if (onIrParaLogin) {
+        onIrParaLogin();
+      }
+    }, REDIRECT_DELAY_MS);
+  };
+
   const handleCadastrar = async () => {
+    limparRedirectTimer();
     setMensagemSucesso('');
     setMensagemErro('');
     setErroSenhaFraca(false);
@@ -130,7 +162,10 @@ export default function CadastroClienteScreen({
 
       if (typeof registerFn === 'function') {
         const dados = await registerFn(payload);
-        const usuario = dados?.usuario || dados?.user || dados?.profissional || {};
+        if (!mountedRef.current) return;
+
+        const usuario =
+          dados?.usuario || dados?.user || dados?.profissional || {};
         setMensagemSucesso(
           'Conta de cliente criada com sucesso. Pode ativar o perfil de trabalhador em Meu perfil.'
         );
@@ -144,53 +179,50 @@ export default function CadastroClienteScreen({
           confirmarSenha: '',
         });
 
-        setTimeout(() => {
-          if (onCadastroSucesso) {
-            onCadastroSucesso({
-              token: dados?.token || null,
-              usuario: {
-                id: usuario?.id || `cli-${Date.now()}`,
-                nome: usuario?.nome || nomeLimpo,
-                contacto:
-                  usuario?.email ||
-                  usuario?.telefone ||
-                  emailLimpo ||
-                  telefoneLimpo,
-                telefone: usuario?.telefone || telefoneLimpo,
-                paisContacto: usuario?.paisContacto || formData.paisContacto,
-                email: usuario?.email || emailLimpo,
-                role: 'cliente',
-                isTrabalhador: false,
-                trabalhadorPerfil: null,
-              },
-            });
-          } else if (onIrParaLogin) {
-            onIrParaLogin();
-          }
-        }, 900);
-        return;
-      }
-
-      setMensagemSucesso('Conta de cliente criada localmente.');
-      onCadastroSucesso &&
-        onCadastroSucesso({
-          token: null,
+        agendarConclusaoCadastro({
+          token: dados?.token || null,
           usuario: {
-            id: `local-${Date.now()}`,
-            nome: nomeLimpo,
-            contacto: emailLimpo || telefoneLimpo,
-            telefone: telefoneLimpo,
-            paisContacto: formData.paisContacto,
-            email: emailLimpo,
+            id: usuario?.id || `cli-${Date.now()}`,
+            nome: usuario?.nome || nomeLimpo,
+            contacto:
+              usuario?.email ||
+              usuario?.telefone ||
+              emailLimpo ||
+              telefoneLimpo,
+            telefone: usuario?.telefone || telefoneLimpo,
+            paisContacto: usuario?.paisContacto || formData.paisContacto,
+            email: usuario?.email || emailLimpo,
             role: 'cliente',
             isTrabalhador: false,
             trabalhadorPerfil: null,
           },
         });
+        return;
+      }
+
+      if (!mountedRef.current) return;
+      setMensagemSucesso('Conta de cliente criada localmente.');
+      agendarConclusaoCadastro({
+        token: null,
+        usuario: {
+          id: `local-${Date.now()}`,
+          nome: nomeLimpo,
+          contacto: emailLimpo || telefoneLimpo,
+          telefone: telefoneLimpo,
+          paisContacto: formData.paisContacto,
+          email: emailLimpo,
+          role: 'cliente',
+          isTrabalhador: false,
+          trabalhadorPerfil: null,
+        },
+      });
     } catch (e) {
+      if (!mountedRef.current) return;
       setMensagemErro(e?.message || 'Ocorreu um erro ao realizar o cadastro.');
     } finally {
-      setCarregando(false);
+      if (mountedRef.current) {
+        setCarregando(false);
+      }
     }
   };
 
@@ -225,7 +257,10 @@ export default function CadastroClienteScreen({
           {onVoltar ? (
             <TouchableOpacity
               style={styles.backRow}
-              onPress={onVoltar}
+              onPress={() => {
+                limparRedirectTimer();
+                onVoltar();
+              }}
               activeOpacity={0.8}
             >
               <ArrowLeft size={16} color={colors.primary} />
@@ -426,7 +461,10 @@ export default function CadastroClienteScreen({
 
               <TouchableOpacity
                 style={styles.secondaryBtn}
-                onPress={onIrParaLogin || onNavigateEntrar}
+                onPress={() => {
+                  limparRedirectTimer();
+                  (onIrParaLogin || onNavigateEntrar)?.();
+                }}
                 activeOpacity={0.85}
               >
                 <Text style={styles.secondaryBtnText}>Fazer Login</Text>
