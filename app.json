@@ -5,12 +5,8 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icone.png",
-    "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/icone.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#000080"
-    },
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000080",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.trabalhadorlivre.trabalhadorlivremobile"
@@ -18,6 +14,7 @@
     "android": {
       "package": "com.trabalhadorlivre.trabalhadorlivremobile",
       "versionCode": 1,
+      "backgroundColor": "#000080",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icone.png",
         "backgroundColor": "#000080"
@@ -31,7 +28,20 @@
     },
     "plugins": [
       "expo-status-bar",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000080",
+          "image": "./assets/icone.png",
+          "imageWidth": 200,
+          "dark": {
+            "backgroundColor": "#000080",
+            "image": "./assets/icone.png",
+            "imageWidth": 200
+          }
+        }
+      ]
     ],
     "extra": {
       "apiUrl": "https://api.trabalhadorlivre.com",

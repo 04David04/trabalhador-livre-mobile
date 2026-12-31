@@ -1,5 +1,9 @@
+import * as SplashScreen from 'expo-splash-screen';
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -32,7 +36,6 @@ const APP_VERSION_CODE =
 
 const CHAVE_SESSAO_UX = '@tl:sessao_ux:v1';
 const CHAVE_TOKEN = 'tl_auth_token';
-
 
 const AREAS_FALLBACK = [
   'Cabeleireiro / Barbeiro',
@@ -240,6 +243,12 @@ export default function App() {
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  const handleRootLayout = useCallback(() => {
+    requestAnimationFrame(() => {
+      SplashScreen.hideAsync().catch(() => {});
+    });
   }, []);
 
   const isAuthenticated = Boolean(usuario);
@@ -639,247 +648,249 @@ export default function App() {
   };
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
+    <SafeAreaProvider onLayout={handleRootLayout}>
+      <View style={{ flex: 1, backgroundColor: '#000080' }}>
+        <StatusBar style="light" backgroundColor="#000080" />
 
-      {ecra === 'login' && (
-        <LoginScreen
-          user={usuario}
-          motivoBloqueio={motivoBloqueio}
-          onVoltar={() => setEcra(ecraAnterior || 'home')}
-          onIrParaCadastro={abrirCadastro}
-          onIrParaRecuperarSenha={abrirRecuperarSenha}
-          onLoginSucesso={(novoUsuario, novoToken, lembrar) =>
-            handleSessaoSucesso(novoUsuario, novoToken, lembrar)
-          }
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
+        {ecra === 'login' && (
+          <LoginScreen
+            user={usuario}
+            motivoBloqueio={motivoBloqueio}
+            onVoltar={() => setEcra(ecraAnterior || 'home')}
+            onIrParaCadastro={abrirCadastro}
+            onIrParaRecuperarSenha={abrirRecuperarSenha}
+            onLoginSucesso={(novoUsuario, novoToken, lembrar) =>
+              handleSessaoSucesso(novoUsuario, novoToken, lembrar)
+            }
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
 
-      {ecra === 'recuperar' && (
-        <RecuperarSenhaScreen
-          user={usuario}
-          onVoltar={() => setEcra('login')}
-          onIrParaLogin={() => setEcra('login')}
-          userName={userName}
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
+        {ecra === 'recuperar' && (
+          <RecuperarSenhaScreen
+            user={usuario}
+            onVoltar={() => setEcra('login')}
+            onIrParaLogin={() => setEcra('login')}
+            userName={userName}
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
 
-      {ecra === 'cadastro' && (
-        <CadastroClienteScreen
-          usuarioLogado={usuario}
-          onVoltar={() => setEcra(ecraAnterior || 'home')}
-          onIrParaLogin={() => abrirLogin()}
-          onCadastroSucesso={(payload) => {
-            const dados =
-              payload && typeof payload === 'object'
-                ? payload
-                : { usuario: payload };
-            handleSessaoSucesso(dados, dados?.token || null, lembrarSessao);
-          }}
-          user={usuario}
-          userName={userName}
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
+        {ecra === 'cadastro' && (
+          <CadastroClienteScreen
+            usuarioLogado={usuario}
+            onVoltar={() => setEcra(ecraAnterior || 'home')}
+            onIrParaLogin={() => abrirLogin()}
+            onCadastroSucesso={(payload) => {
+              const dados =
+                payload && typeof payload === 'object'
+                  ? payload
+                  : { usuario: payload };
+              handleSessaoSucesso(dados, dados?.token || null, lembrarSessao);
+            }}
+            user={usuario}
+            userName={userName}
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
 
-      {ecra === 'perfil' && (
-        <MeuPerfilScreen
-          key={`perfil-${usuario?.id ?? 'none'}-${roleUsuario}-${pedidoUsuario}`}
+        {ecra === 'perfil' && (
+          <MeuPerfilScreen
+            key={`perfil-${usuario?.id ?? 'none'}-${roleUsuario}-${pedidoUsuario}`}
+            usuario={usuario}
+            token={token}
+            isTrabalhador={isTrabalhador}
+            areas={areasNomes}
+            areasDetalhe={areasDetalhe}
+            onVoltar={irParaHome}
+            onLogout={handleLogout}
+            onAtualizarUsuario={handleAtualizarUsuario}
+            onConverterTrabalhador={handleConverterTrabalhador}
+            userName={userName}
+            isAuthenticated={isAuthenticated}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
+
+        {ecra === 'detalhe' && (
+          <DetalheTrabalhadorScreen
+            key={`detalhe-${trabalhadorSelecionado?.id ?? trabalhadorSelecionado?._id ?? 'sem-id'}`}
+            trabalhador={trabalhadorSelecionado}
+            token={token}
+            user={usuario}
+            userName={userName}
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            onVoltar={() => setEcra('trabalhadores')}
+            onSolicitarLogin={abrirLogin}
+            onAvaliarTrabalhador={avaliarTrabalhador}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
+
+        {ecra === 'trabalhadores' && (
+          <TrabalhadoresScreen
+            key={`trabalhadores-${refreshCatalogoKey}`}
+            categoriaInicial={categoriaSelecionada}
+            areas={areasNomes}
+            areasDetalhe={areasDetalhe}
+            token={token}
+            user={usuario}
+            userName={userName}
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+            onSolicitarLogin={abrirLogin}
+            onAbrirDetalhe={abrirDetalhe}
+            onAvaliarTrabalhador={avaliarTrabalhador}
+          />
+        )}
+
+        {ecra === 'home' && (
+          <HomeScreen
+            areas={areasDetalhe}
+            anuncios={anunciosGlobais}
+            user={usuario}
+            userName={userName}
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            onCategoriaSelecionada={(cat) => setCategoriaSelecionada(cat || 'Todas')}
+            onAbrirTrabalhadores={irParaTrabalhadores}
+            onAbrirCadastro={abrirCadastro}
+            onAbrirLogin={() => abrirLogin()}
+            onAbrirMeuPerfil={abrirMeuPerfil}
+            onAbrirSobre={() => setEcra('sobre')}
+            onAbrirAjuda={() => setEcra('ajuda')}
+            onAbrirTermos={() => setEcra('termos')}
+          />
+        )}
+
+        {ecra === 'sobre' && (
+          <SobreNosScreen
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            userName={userName}
+            user={usuario}
+            onVoltar={irParaHome}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
+
+        {ecra === 'ajuda' && (
+          <AjudaSuporteScreen
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            userName={userName}
+            user={usuario}
+            onVoltar={irParaHome}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
+
+        {ecra === 'termos' && (
+          <TermosCondicoesScreen
+            isAuthenticated={isAuthenticated}
+            isTrabalhador={isTrabalhador}
+            userName={userName}
+            user={usuario}
+            onVoltar={irParaHome}
+            onNavigateHome={irParaHome}
+            onNavigateTrabalhadores={() => irParaTrabalhadores()}
+            onNavigateMeuPerfil={abrirMeuPerfil}
+            onNavigateEntrar={() => abrirLogin()}
+            onNavigateCadastro={abrirCadastro}
+            onNavigateSobre={() => setEcra('sobre')}
+            onNavigateAjuda={() => setEcra('ajuda')}
+            onNavigateTermos={() => setEcra('termos')}
+          />
+        )}
+
+        <AvaliarTrabalhadorModal
+          visible={Boolean(trabalhadorParaAvaliar)}
+          trabalhador={trabalhadorParaAvaliar}
           usuario={usuario}
           token={token}
-          isTrabalhador={isTrabalhador}
-          areas={areasNomes}
-          areasDetalhe={areasDetalhe}
-          onVoltar={irParaHome}
-          onLogout={handleLogout}
-          onAtualizarUsuario={handleAtualizarUsuario}
-          onConverterTrabalhador={handleConverterTrabalhador}
-          userName={userName}
           isAuthenticated={isAuthenticated}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
-
-      {ecra === 'detalhe' && (
-        <DetalheTrabalhadorScreen
-          key={`detalhe-${trabalhadorSelecionado?.id ?? trabalhadorSelecionado?._id ?? 'sem-id'}`}
-          trabalhador={trabalhadorSelecionado}
-          token={token}
-          user={usuario}
-          userName={userName}
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          onVoltar={() => setEcra('trabalhadores')}
+          onClose={() => setTrabalhadorParaAvaliar(null)}
           onSolicitarLogin={abrirLogin}
-          onAvaliarTrabalhador={avaliarTrabalhador}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
+          onAvaliacaoEnviada={handleAvaliacaoEnviada}
         />
-      )}
 
-      {ecra === 'trabalhadores' && (
-        <TrabalhadoresScreen
-          key={`trabalhadores-${refreshCatalogoKey}`}
-          categoriaInicial={categoriaSelecionada}
-          areas={areasNomes}
-          areasDetalhe={areasDetalhe}
-          token={token}
-          user={usuario}
-          userName={userName}
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-          onSolicitarLogin={abrirLogin}
-          onAbrirDetalhe={abrirDetalhe}
-          onAvaliarTrabalhador={avaliarTrabalhador}
+        <AtualizacaoAppModal
+          visible={Boolean(atualizacaoApp) && !trabalhadorParaAvaliar}
+          obrigatoria={Boolean(atualizacaoApp?.obrigatoria)}
+          versaoNome={atualizacaoApp?.versaoNome}
+          titulo={atualizacaoApp?.titulo}
+          mensagem={atualizacaoApp?.mensagem}
+          apkUrl={atualizacaoApp?.apkUrl}
+          onIgnorar={() => {
+            if (!atualizacaoApp?.obrigatoria) {
+              setAtualizacaoApp(null);
+            }
+          }}
+          onConcluido={() => setAtualizacaoApp(null)}
         />
-      )}
-
-      {ecra === 'home' && (
-        <HomeScreen
-          areas={areasDetalhe}
-          anuncios={anunciosGlobais}
-          user={usuario}
-          userName={userName}
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          onCategoriaSelecionada={(cat) => setCategoriaSelecionada(cat || 'Todas')}
-          onAbrirTrabalhadores={irParaTrabalhadores}
-          onAbrirCadastro={abrirCadastro}
-          onAbrirLogin={() => abrirLogin()}
-          onAbrirMeuPerfil={abrirMeuPerfil}
-          onAbrirSobre={() => setEcra('sobre')}
-          onAbrirAjuda={() => setEcra('ajuda')}
-          onAbrirTermos={() => setEcra('termos')}
-        />
-      )}
-
-      {ecra === 'sobre' && (
-        <SobreNosScreen
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          userName={userName}
-          user={usuario}
-          onVoltar={irParaHome}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
-
-      {ecra === 'ajuda' && (
-        <AjudaSuporteScreen
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          userName={userName}
-          user={usuario}
-          onVoltar={irParaHome}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
-
-      {ecra === 'termos' && (
-        <TermosCondicoesScreen
-          isAuthenticated={isAuthenticated}
-          isTrabalhador={isTrabalhador}
-          userName={userName}
-          user={usuario}
-          onVoltar={irParaHome}
-          onNavigateHome={irParaHome}
-          onNavigateTrabalhadores={() => irParaTrabalhadores()}
-          onNavigateMeuPerfil={abrirMeuPerfil}
-          onNavigateEntrar={() => abrirLogin()}
-          onNavigateCadastro={abrirCadastro}
-          onNavigateSobre={() => setEcra('sobre')}
-          onNavigateAjuda={() => setEcra('ajuda')}
-          onNavigateTermos={() => setEcra('termos')}
-        />
-      )}
-
-      <AvaliarTrabalhadorModal
-        visible={Boolean(trabalhadorParaAvaliar)}
-        trabalhador={trabalhadorParaAvaliar}
-        usuario={usuario}
-        token={token}
-        isAuthenticated={isAuthenticated}
-        onClose={() => setTrabalhadorParaAvaliar(null)}
-        onSolicitarLogin={abrirLogin}
-        onAvaliacaoEnviada={handleAvaliacaoEnviada}
-      />
-
-      <AtualizacaoAppModal
-        visible={Boolean(atualizacaoApp)}
-        obrigatoria={Boolean(atualizacaoApp?.obrigatoria)}
-        versaoNome={atualizacaoApp?.versaoNome}
-        titulo={atualizacaoApp?.titulo}
-        mensagem={atualizacaoApp?.mensagem}
-        apkUrl={atualizacaoApp?.apkUrl}
-        onIgnorar={() => {
-          if (!atualizacaoApp?.obrigatoria) {
-            setAtualizacaoApp(null);
-          }
-        }}
-        onConcluido={() => setAtualizacaoApp(null)}
-      />
+      </View>
     </SafeAreaProvider>
   );
 }
